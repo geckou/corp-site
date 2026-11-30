@@ -1029,6 +1029,220 @@ run 2 '算術式の << は heredoc の開始ではない' \
   git push origin production)"' feat/existing
 
 echo
+echo '=== sh -c の展開で引用の状態を行をまたいで持ち越す（#402） ==='
+run 2 '前の行から続く "$( … )" の後ろの sh -c を展開する' \
+  'echo "$(echo a
+)" && sh -c '"'"'git push origin production'"'"'' feat/existing
+run 2 'gh pr create の本文の heredoc の後ろの sh -c を展開する' \
+  "gh pr create --title \"feat: x\" --body \"\$(cat <<'EOF'
+it's (a) \"q\"
+EOF
+)\" && sh -c 'git push origin production'" feat/existing
+run 2 '複数行の -m の後ろの sh -c を展開する' \
+  'git commit -m "feat: x
+
+body" && sh -c '"'"'git push origin production'"'"'' feat/existing
+run 0 'コミットメッセージの本文の引用符で状態をずらさない' \
+  "git commit -m \"\$(cat <<'EOF'
+feat: x
+
+it's a \"test\"
+EOF
+)\" && sh -c 'git status'" feat/existing
+
+run 2 'コメントの中の引用符で、次の行の sh -c の展開をずらさない' \
+  "# don't push
+sh -c 'git push origin production'" feat/existing
+run 2 '行末のコメントの中の引用符で、次の行の eval の展開をずらさない' \
+  "cd sub  # it's the app
+eval 'git push origin production'" feat/existing
+run 2 'エスケープした空白の後ろの # はコメントではない' \
+  "echo a\\ #; sh -c 'git push origin production'" feat/existing
+run 2 '${ } の中の # はコメントではない' \
+  "echo \${x:- #}; sh -c 'git push origin production'" feat/existing
+run 2 'コミットメッセージの本文の引用符のあとの sh -c も展開する' \
+  "git commit -m \"\$(cat <<'EOF'
+feat: x
+
+it's a test
+EOF
+)\" && sh -c 'git push origin production'" feat/existing
+run 2 'commit -F - の本文の引用符のあとの sh -c も展開する' \
+  "git commit -F - <<'EOF'
+feat: x
+it's
+EOF
+sh -c 'git push origin production'" feat/existing
+
+run 2 'バッククォートの中の sh -c も展開する' \
+  "echo \`sh -c 'git push origin production'\`" feat/existing
+run 2 'バッククォートの中の引用符で、次の行の sh -c の展開をずらさない' \
+  "echo \`echo \"a\`
+sh -c 'git push origin production'" feat/existing
+
+echo
+echo '=== 引用の読みのずれで後続の sh -c を見失わない（#404） ==='
+run 2 '引用符なしの heredoc のメッセージ本文の引用符のあとの sh -c' \
+  "git commit -m \"\$(cat <<EOF
+feat: x
+it's
+EOF
+)\" && sh -c 'git push origin production'" feat/existing
+run 2 '引用符なしの heredoc の -F - 本文の引用符のあとの sh -c' \
+  "git commit -F - <<EOF
+feat: x
+it's
+EOF
+sh -c 'git push origin production'" feat/existing
+run 0 '引用符なしの heredoc の規約どおりのメッセージ' \
+  "git commit -m \"\$(cat <<EOF
+feat: x
+
+it's \"ok\" (really)
+EOF
+)\"" feat/existing
+run 2 '引用符なしの heredoc のメッセージでも件名を検証する' \
+  "git commit -m \"\$(cat <<EOF
+wip
+EOF
+)\"" feat/existing
+run 2 "\$'…' の中の \\' のあとの sh -c" \
+  "echo \$'it\\'s' && sh -c \"git push origin production\"" feat/existing
+run 0 "\$'…' の中の \\' を含む規約どおりの件名" \
+  "git commit -m \$'feat: it\\'s'" feat/existing
+run 2 ';# のコメントの中の引用符のあとの sh -c' \
+  "echo a;# it's
+sh -c \"git push origin production\"" feat/existing
+run 2 '(( )) を閉じたあとのコメントの中の引用符のあとの sh -c' \
+  "(( x = 1 )) # don't
+sh -c \"git push origin production\"" feat/existing
+run 2 'エスケープしたバックスラッシュのあとの空白に続くコメント' \
+  "echo a\\\\ # it's
+sh -c \"git push origin production\"" feat/existing
+run 2 '行継続の直後の行頭のコメント' \
+  "echo a \\
+# it's
+sh -c \"git push origin production\"" feat/existing
+run 0 '置換の閉じに続く # はコメントではない' \
+  'echo $(echo a)#x && git status' feat/existing
+run 2 '複数行の sh -c の中の git も見る（シングルクォート）' \
+  "sh -c 'echo a
+git push origin production'" feat/existing
+run 2 '複数行の sh -c の中の git も見る（ダブルクォート）' \
+  "bash -c \"git status
+git push origin production\"" feat/existing
+run 0 '複数行の sh -c の中の git 以外のコマンドは通す' \
+  "sh -c 'echo a
+echo b'" feat/existing
+
+run 2 '引用符なしの heredoc の本文で次の行へ続く置換の中の git を見る' \
+  'git commit -m "$(cat <<EOF
+feat: x
+$(
+git push origin production
+)
+EOF
+)"' feat/existing
+run 2 '引用符なしの heredoc の本文の行継続のあとの git を見る' \
+  'git commit -F - <<EOF
+feat: x
+$(git push \
+origin production)
+EOF' feat/existing
+run 2 "エスケープした \\\$' は ANSI-C クォートではない" \
+  "echo \\\$'a\\' && git push origin production #'" feat/existing
+run 2 "\$\$' の ' は ANSI-C クォートではない" \
+  "echo \$\$'a\\' && git push origin production #'" feat/existing
+run 2 '複数行の bash -c "…" の中の \" のあとの push を見る' \
+  'bash -c "echo a
+echo \"b\"" && git push origin production' feat/existing
+run 2 '複数行の bash -c "…" の中の対にならない引用符のあとの push を見る' \
+  "bash -c \"echo a
+echo it's\" && git push origin production" feat/existing
+run 0 'bash -c の中の heredoc のコミットメッセージ本文はコマンドとして読まない' \
+  "bash -c 'git commit -F - <<EOF
+feat: x
+
+git push origin production is forbidden
+EOF'" feat/existing
+
+run 2 '1 行の sh -c "…" はコメントの中の引用符があっても展開する' \
+  "sh -c \"git push origin production # it's\"" feat/existing
+run 2 '1 行の eval "…" はコメントの中の引用符があっても展開する' \
+  "eval \"git push origin production # don't\"" feat/existing
+run 2 'ANSI-C クォートの中のバッククォートは置換ではない' \
+  "echo \$'\`' && sh -c \"git push origin production\"" feat/existing
+run 2 "\$'…\\'…' と同じ行の heredoc の本文を見失わない" \
+  "echo \$'it\\'s' && cat <<EOF
+it's
+EOF
+git push origin production" feat/existing
+run 2 '文字列の中に書いた git commit -m $(cat <<EOF は heredoc の開始ではない' \
+  'echo "git commit -m \$(cat <<EOF"
+git push origin production
+EOF' feat/existing
+run 2 'コメントの中に書いた git commit -m "$(cat <<EOF は heredoc の開始ではない' \
+  'echo hi # git commit -m "$(cat <<EOF
+git push origin production
+EOF' feat/existing
+run 0 '<<- の heredoc のメッセージは先頭のタブを除いた件名で検証する' \
+  "git commit -m \"\$(cat <<-EOF
+	feat: x
+	it's
+	EOF
+)\"" feat/existing
+
+echo
+echo '=== sh -c "…" の中の置換に書いた引用符で展開の範囲をずらさない（#406） ==='
+run 2 'bash -c "…" の中の $( … ) の引用符のあとの sh -c' \
+  "bash -c \"x=\$(echo \"it's\")
+echo b\" ; sh -c 'git push origin production'" feat/existing
+run 2 'bash -c "…" の中の $( … ) の引用符と同じ中身の git' \
+  "bash -c \"x=\$(echo \"it's\")
+git push origin production\"" feat/existing
+run 2 '1 行の sh -c "…" の中の $( … ) の引用符と同じ中身の git' \
+  "sh -c \"echo \$(echo \"a\") && git push origin production\"" feat/existing
+run 0 'sh -c "…" の中の $( … ) に引用符がある git 以外のコマンド' \
+  "sh -c \"echo \$(echo \"it's\")\"" feat/existing
+
+run 2 'bash -c "…" の中のバッククォートの \" は戻してから読む' \
+  "bash -c \"echo \`echo \\\"'\\\"\`\";git push origin production" feat/existing
+run 2 'sh -c "…" の中のバッククォートの \"it'"'"'s\" のあとの sh -c' \
+  "sh -c \"x=\`echo \\\"it's\\\"\`\" ; sh -c 'git push origin production'" feat/existing
+run 2 'eval "$( … "git …")" は置換の出力を実行するので止める' \
+  'eval "$(echo "git push origin production")"' feat/existing
+run 2 'sh -c "$( … "git …")" は置換の出力を実行するので止める' \
+  'sh -c "$(printf '"'"'%s'"'"' "git push origin production")"' feat/existing
+run 0 'sh -c "cd $(git rev-parse --show-toplevel) && …" は置換が先頭ではないので通す' \
+  'sh -c "cd $(git rev-parse --show-toplevel) && yarn test"' feat/existing
+run 0 'eval "$(ssh-agent -s)" は git を含まないので通す' \
+  'eval "$(ssh-agent -s)"' feat/existing
+
+run 2 'sh -c "…" の中の $'"'"'…\'"'"'…'"'"' を閉じない引用と取り違えない' \
+  "bash -c \"echo \\\$'\\\\'' '#'; git push origin production\"" feat/existing
+run 0 'sh -c "…" の中の $'"'"'…\'"'"'…'"'"' と規約どおりのコミット' \
+  "bash -c \"echo \\\$'a\\\\'b'; git commit -m 'feat: add x'\"" feat/existing
+run 2 'sh -c "…" の中の置換のコメントの引用符で範囲を誤らない' \
+  "bash -c \"x=\$(echo a # it's
+)\"; git push origin production # ')\"" feat/existing
+run 0 '先頭の置換が git を含まなければ、中身の後ろの git は置換の出力の実行ではない' \
+  'sh -c "$(yarn bin)/eslint . && git diff --exit-code"' feat/existing
+run 0 '先頭の置換の直後が / ならパスの組み立て' \
+  'bash -c "$(git rev-parse --show-toplevel)/scripts/test-hooks.sh"' feat/existing
+run 0 'eval "$(ssh-agent -s) && git fetch" は通す' \
+  'eval "$(ssh-agent -s) && git fetch"' feat/existing
+
+run 2 '複数行の bash -c "…" の中で、引用の中の引用符を対の数えに入れない' \
+  "bash -c \"echo \\\"it's\\\"
+git push origin production
+x=\$(echo a # it's
+)\"
+echo ok" feat/existing
+run 2 '複数行の eval "…" の中の危険なコマンドは確認ではなく止める' \
+  'eval "echo a
+git push origin production"' feat/existing
+
+echo
 echo '=== 既存の挙動（回帰） ==='
 run 2 'ブランチ命名規則違反' 'git checkout -b wip'
 run 2 '許可リストに無いプレフィックス' 'git checkout -b feature/user-profile'

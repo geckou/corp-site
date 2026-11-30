@@ -1,0 +1,6 @@
+# geckou/project-starter のどこまでを取り込んだかの記録。
+# Template Sync が同期 PR ごとに書き換えるので、手で編集しない。
+#
+# 「テンプレートと同一」という意味ではない。.templatesyncignore で除外した
+# ファイル、派生で外した層、コンフリクト解決で落とした差分は反映されない。
+synced_commit: c63433c
