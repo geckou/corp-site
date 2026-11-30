@@ -85,21 +85,50 @@
         "scripts/deploy.sh"
       ],
       "deps": {
-        "package.json": ["firebase", "@firebase/rules-unit-testing"],
-        "apps/web/package.json": ["firebase", "firebase-admin"],
-        "packages/shared/package.json": ["firebase", "zustand"]
+        "package.json": [
+          "firebase",
+          "@firebase/rules-unit-testing"
+        ],
+        "apps/web/package.json": [
+          "firebase",
+          "firebase-admin"
+        ],
+        "packages/shared/package.json": [
+          "firebase",
+          "zustand"
+        ]
       },
       "json": {
         "firebase.json": [
-          ["firestore"],
-          ["emulators", "firestore"],
-          ["emulators", "auth"]
+          [
+            "firestore"
+          ],
+          [
+            "emulators",
+            "firestore"
+          ],
+          [
+            "emulators",
+            "auth"
+          ]
         ],
         "packages/shared/package.json": [
-          ["exports", "./firebase"],
-          ["exports", "./firestore"],
-          ["exports", "./storage"],
-          ["exports", "./stores"]
+          [
+            "exports",
+            "./firebase"
+          ],
+          [
+            "exports",
+            "./firestore"
+          ],
+          [
+            "exports",
+            "./storage"
+          ],
+          [
+            "exports",
+            "./stores"
+          ]
         ]
       },
       "replace": [
@@ -122,7 +151,12 @@
       "notes": [
         "Storage は使っていない（firebase.json に storage 宣言が無いのでデプロイされない）。storage.rules とそのテストは親テンプレートの版をそのまま持っている（.claude/docs/questions.md Q-004）。packages/shared/src/storage はクライアント側のヘルパーだけが残っている状態で、この層と一緒に外れる。",
         "apps/web と packages/shared のコードには層マーカーを入れていない。この層を外すときは files の削除に加えて、import の残りを手で追う必要がある。"
-      ]
+      ],
+      "scripts": {
+        "package.json": [
+          "test:rules"
+        ]
+      }
     },
     {
       "name": "functions",
@@ -130,7 +164,10 @@
       "requires": "firebase",
       "removable": true,
       "summary": "API・Firestore / Auth トリガー・スケジュール実行の置き場所。問い合わせフォームのタイポ判定 API がここにある。外すとプロジェクトは API を持たない。",
-      "files": ["apps/functions", "apps/web/src/lib/api-client.ts"],
+      "files": [
+        "apps/functions",
+        "apps/web/src/lib/api-client.ts"
+      ],
       "blocks": [
         ".env.example",
         "scripts/use-env.sh",
@@ -146,9 +183,21 @@
         ]
       },
       "json": {
-        "firebase.json": [["functions"], ["emulators", "functions"]]
+        "firebase.json": [
+          [
+            "functions"
+          ],
+          [
+            "emulators",
+            "functions"
+          ]
+        ]
       },
-      "env": ["ALLOWED_ORIGINS", "NEXT_PUBLIC_API_BASE_URL", "SENTRY_DSN"],
+      "env": [
+        "ALLOWED_ORIGINS",
+        "NEXT_PUBLIC_API_BASE_URL",
+        "SENTRY_DSN"
+      ],
       "notes": [
         "FCM 送信（apps/functions/src/lib/push-notifications.ts）はファイルとしてこの層にあるが、実利用は mobile 層が前提。"
       ]
@@ -173,10 +222,17 @@
         ".github/workflows/deploy.yml"
       ],
       "scripts": {
-        "package.json": ["dev:mobile"]
+        "package.json": [
+          "dev:mobile"
+        ]
       },
       "json": {
-        "package.json": [["workspaces", "nohoist"]]
+        "package.json": [
+          [
+            "workspaces",
+            "nohoist"
+          ]
+        ]
       },
       "env": [
         "FIREBASE_API_KEY",
@@ -214,7 +270,9 @@
         "tests/firestore-rules.test.ts"
       ],
       "deps": {
-        "apps/web/package.json": ["@revenuecat/purchases-js"],
+        "apps/web/package.json": [
+          "@revenuecat/purchases-js"
+        ],
         "apps/mobile/package.json": [
           "react-native-purchases",
           "react-native-purchases-ui"
@@ -229,6 +287,18 @@
         "この層を宣言しているのは、実際に RevenueCat の配線がリポジトリにあるため。宣言しないと scripts/sync-layers.mjs が Template Sync のたびにテンプレートの billing.files（apps/mobile/src/lib/revenuecat.ts 等）を削除対象と見なす。",
         "scripts/use-env.sh の layer:billing ブロックには Stripe のキー・ガードが含まれる。このリポジトリは Stripe を使っていないため実質デッドコードだが、テンプレートとの差分を増やさないためそのまま残している。",
         "RevenueCat の API キー（REVENUECAT_API_KEY_APPLE / GOOGLE）は billing と mobile の交点。マーカーは layer:billing,mobile で、どちらが外れても消える。"
+      ],
+      "replace": [
+        {
+          "file": "firestore.rules",
+          "find": "      allow create: if request.auth != null && request.auth.uid == userId\n                    && !request.resource.data.keys().hasAny(serverOnlyFields());\n      allow update: if request.auth != null && request.auth.uid == userId\n                    && !request.resource.data.diff(resource.data)\n                         .affectedKeys().hasAny(serverOnlyFields());",
+          "with": "      allow create: if request.auth != null && request.auth.uid == userId;\n      allow update: if request.auth != null && request.auth.uid == userId;"
+        },
+        {
+          "file": "firestore.rules",
+          "find": "    // ユーザー: 本人のみ読み書き可。ただし課金関連フィールドは書き換え不可\n    // （課金層を外すと serverOnlyFields() ごと消えるため、下の create / update は\n    //   layers.json の billing.replace で本人判定だけの形に置き換わる）",
+          "with": "    // ユーザー: 本人のみ読み書き可"
+        }
       ]
     }
   ]
