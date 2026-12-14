@@ -128,8 +128,8 @@ macOS の手元でだけ壊れる。
 
 判断は `scripts/lib/hosting-targets.mjs` に切り出してあり、`bash scripts/test-deploy-targets.sh`
 （`yarn test:deploy-targets`）が検証する。同じテストが `scripts/lib/deploy-targets.mjs`
-（`.firebaserc` の構成から既定のデプロイ対象を導く部分。1 プロジェクトに環境を相乗りさせる
-構成で、環境で分けられないターゲットを既定から外す）も見る。ターゲットの選び方は `deploy.sh` 本体から
+（環境ごとにデプロイ対象を導く部分。`functions` を環境の関数へ展開し、環境で分けられない
+ルールを production 以外の既定から外す）も見る。ターゲットの選び方は `deploy.sh` 本体から
 切り出してあり、**判断だけを単体で検証できる。** 同じテストの後半は、`firebase` を
 引数ごと記録するスタブに差し替えて `deploy.sh` 本体を一時ツリーで回し、`--only` の扱い・
 `--force` の付け方・中断時の停止を見る（これらは切り出した `.mjs` には出てこない）。
@@ -150,7 +150,9 @@ macOS の手元でだけ壊れる。
 - どのキーがどのファイルへ行くか（許可リストのキーが載り、無いキーの行は書かれない）
 - 生成ファイルにフィクスチャの秘密が載らないこと
 - 環境を切り替えると前の値が消え、新しい値が入ること
-- **デプロイ中に `apps/web/.env.local` が退避され、終了後に戻ること**
+- **全文コピーが `apps/web/.env.development.local` / `.env.production.local` に行き、`apps/web/.env.local` を作らないこと**
+  （Firebase エミュレーターが SSR 関数の環境変数として読み、`FIREBASE_*` で失敗するため。#415）
+- **デプロイ中（事前チェックのビルドを含む）に `apps/web/.env.*` が退避され、終了後に戻ること**
   （`firebase` をスタブに差し替えて `deploy.sh` を実際に流し、`firebase deploy` が
   呼ばれた時点のファイルの状態を記録して検証する）
 - **許可リストのキーが Cloud Functions の予約語に当たらないこと**
