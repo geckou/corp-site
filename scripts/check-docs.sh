@@ -25,10 +25,15 @@ apps/functions/.env
 apps/functions/.secret.local
 apps/mobile/.env.local
 apps/web/.env
+apps/web/.env.development.local
+apps/web/.env.production.local
 apps/web/.env.local
 apps/web/.env.production
+apps/web/src/middleware.ts
+apps/web/tests/middleware.test.ts
 .claude/docs/roadmap-archive.md
 packages/shared/dist/
+scripts/project-env-keys.sh
 '
 
 # 言及を拾う対象の接頭辞。これ以外（page.tsx のような汎用名や、

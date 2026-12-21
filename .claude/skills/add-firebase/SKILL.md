@@ -10,6 +10,10 @@ description: firebase 層（Auth + Firestore + Storage + ルール + エミュ�
 
 配線のうち機械的な部分はスクリプトが行い、**このスキルは判断が要る部分を案内する**。
 
+> ⚠️ ルート保護は `apps/web/src/proxy.ts`（Next.js 16）に入る。`apps/web/src/middleware.ts` が残っている
+> （Next 15 のままの）派生では、先に Next 16 へ上げる（→ `.claude/docs/dependencies.md`「Next.js 16 への更新」）。
+> 上げずに足すと、Next 15 は `proxy.ts` を読まないのでルート保護が効かない
+
 ## 1. 配線する（スクリプト）
 
 ```bash
@@ -29,7 +33,7 @@ yarn format
 | ファイル | `apps/web/src/lib/firebase-app.ts` / `firebase.ts`（Auth）/ `firebase-firestore.ts` / `firebase-storage.ts` / `firebase-admin.ts`、`app/{login,dashboard}/`、`app/api/session/`、`components/auth/`、`packages/shared/src/{firebase,firestore,storage,stores}/` |
 | ルール | `firestore.rules` / `storage.rules` / `firestore.indexes.json` / `tests/`（ルールテスト）/ `scripts/test-rules.sh` |
 | 依存 | `firebase` / `firebase-admin` / `@geckou/firebase-client` / `zustand` |
-| 設定 | `firebase.json` の `firestore` / `storage` / エミュレーター、`middleware.ts` のセッション Cookie 判定、`deploy.yml` のルール・インデックスのデプロイ |
+| 設定 | `firebase.json` の `firestore` / `storage` / エミュレーター、`proxy.ts` のセッション Cookie 判定、`deploy.yml` のルール・インデックスのデプロイ |
 | env | `.env.example` の `NEXT_PUBLIC_FIREBASE_*` / `FIREBASE_SERVICE_ACCOUNT_KEY` 等 |
 
 **ローカルの変更は 3-way マージで保たれる。** 衝突したファイルは実行結果に列挙されるので、
@@ -40,7 +44,10 @@ yarn format
 ### 2-1. Firebase プロジェクト側の設定
 
 - Firebase コンソールで **Authentication** を有効化し、使うサインイン方法（メール / Google 等）を選ぶ
-- **Firestore** を作成する（ロケーションは後から変えられない。`asia-northeast1` 等を選ぶ）
+- **Firestore** を作成する（ロケーションは後から変えられない。`asia-northeast1` 等を選ぶ）。
+  本番の `(default)` に加えて、`develop` / `staging` の名前付きデータベースを**同じロケーションで**作る
+  （環境ごとにデータとルールを分けるため。→ `.claude/docs/git-workflow.md`「Firestore は環境ごとに
+  データベースを分ける」）
 - **Storage** を使うなら有効化する。使わないなら `firebase.json` の `storage` と
   `storage.rules` を消し、`layers.json` の firebase 層からも該当項目を外す
 - 3環境（develop / staging / production）を分けているなら、それぞれで同じ設定を行う
@@ -51,7 +58,10 @@ yarn format
 
 - `NEXT_PUBLIC_FIREBASE_*` — コンソール > プロジェクトの設定 > 全般 > ウェブアプリ
 - `FIREBASE_SERVICE_ACCOUNT_KEY` — サービスアカウントの秘密鍵（1行の JSON 文字列）
-- ローカルでエミュレーターを使うなら `NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true`
+- `NEXT_PUBLIC_FIRESTORE_DATABASE_ID` / `FIRESTORE_DATABASE_ID` — 環境名と同じ ID（`develop` / `staging`。
+  production は空）。違う値だと `yarn env:<環境名>` が止まる
+- ローカルでエミュレーターを使うなら `NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true`（エミュレーターでは
+  データベース ID を見ずに `(default)` を使う）
 
 入れ終わったら `yarn env:develop` で配布する。
 
@@ -63,9 +73,9 @@ yarn format
 
 ### 2-4. 認証まわりの方針
 
-- `middleware.ts` の `PROTECTED_PATHS` に、認証が必要なパスを列挙する
+- `proxy.ts` の `PROTECTED_PATHS` に、認証が必要なパスを列挙する
 - セッション Cookie の実検証は各保護ページのサーバーコンポーネントで行う
-  （Edge runtime では firebase-admin が使えないため）。詳細は `.claude/docs/architecture.md`
+  （proxy は全リクエストで走るので、重い検証を置かない）。詳細は `.claude/docs/architecture.md`
 
 ## 3. 確認
 

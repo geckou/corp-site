@@ -85,7 +85,7 @@ jobs:
       # サードパーティ Action は書き込み権限のあるトークン（App のインストールトークン、
       # または PAT）を受け取るため、差し替え可能なタグではなくコミット SHA で固定する。
       # 更新は Renovate が SHA ごと差し替える
-      - uses: AndreasAugustin/actions-template-sync@6e1d0089686f8940604fc15baae62367bf6ee860 # v2.6.0
+      - uses: AndreasAugustin/actions-template-sync@8a0f668b83c32a0f673353086d74f12b8853d4f5 # v2.5.3
         id: sync
         with:
           source_repo_path: geckou/project-starter
@@ -212,6 +212,24 @@ jobs:
           fi
 
           node scripts/sync-layers.mjs --template /tmp/template-layers.json
+
+          # sync-layers.mjs は JSON を JSON.stringify(…, null, 2) で書き戻すため、短い配列まで
+          # 1 要素 1 行に展開され、Prettier の書式とずれて同期 PR の format チェックが落ちる
+          # （#413）。書き換えた JSON だけを Prettier で整形し直す。
+          #
+          # このジョブは yarn install をしないので npx で取る。版はルート package.json
+          # （派生側のもの。同期対象外）に固定したものに合わせる。--no-config にするのは、
+          # .prettierrc.cjs が @geckou/prettier-config とプラグインを require するため
+          # （node_modules が無いと読めない）。JSON に効く項目（tabWidth 2 / printWidth 80）は
+          # Prettier の既定値と同じなので、結果は yarn format と変わらない
+          # sync-layers.mjs は外した層のファイルを消すことがある（renovate/mobile.json 等）。
+          # 消えたファイルを Prettier に渡すと失敗するので、--diff-filter=d で除く
+          changed_json=$(git diff --name-only --diff-filter=d -- '*.json')
+          if [ -n "$changed_json" ]; then
+            prettier_version=$(node -p "require('./package.json').devDependencies?.prettier ?? 'latest'")
+            printf '%s\n' "$changed_json" |
+              xargs -d '\n' npx --yes "prettier@${prettier_version}" --no-config --write
+          fi
 
           if git diff --quiet; then
             echo "外し直す層はありませんでした"
