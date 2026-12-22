@@ -2,12 +2,32 @@ import type { Request, Response } from 'express'
 
 import { TYPO_CHECK_API_KEY } from './secrets'
 
+// gpt-4o-mini は 2027-01-14 に提供終了するため gpt-6-luna に移した（ワンチャットと同じモデル）。
+// ワンチャットでは gpt-6-luna を Chat Completions から呼ぶと 403 になったため、同じく Responses API で呼ぶ
+const OPENAI_MODEL = 'gpt-6-luna'
+
+// 推論は使わない（フォームの送信を待たせないため。既定の medium だと返答が遅くなる）
+const OPENAI_REASONING_EFFORT = 'none'
+
 type OpenAIResponse = {
-  choices: Array<{
-    message: {
-      content: string
-    }
+  output?: Array<{
+    type?: string
+    content?: Array<{ type?: string; text?: unknown }>
   }>
+}
+
+// 返答は output の message の output_text。拒否（refusal）は output_text を含まない
+function extractOutputText(data: OpenAIResponse): string {
+  return (data.output ?? [])
+    .filter((item) => item.type === 'message')
+    .flatMap((item) => item.content ?? [])
+    .map((part) =>
+      part.type === 'output_text' && typeof part.text === 'string'
+        ? part.text
+        : ''
+    )
+    .join('')
+    .trim()
 }
 
 type TypoIssue = {
@@ -131,25 +151,21 @@ export async function handleTypoCheck(req: Request, res: Response) {
   }
 
   try {
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: SYSTEM_PROMPT,
-          },
-          {
-            role: 'user',
-            content: `メールアドレス: ${email}\n氏名: ${name}\n問い合わせ本文: ${message}`,
-          },
-        ],
+        model: OPENAI_MODEL,
+        instructions: SYSTEM_PROMPT,
+        input: `メールアドレス: ${email}\n氏名: ${name}\n問い合わせ本文: ${message}`,
+        text: { format: { type: 'json_object' } },
+        reasoning: { effort: OPENAI_REASONING_EFFORT },
+        // 応答を OpenAI 側に保存させない（Responses API は既定で保存する）。
+        // 不正利用監視のログ（入力・応答を含む）は別扱いで、これでは止められない
+        store: false,
       }),
     })
 
@@ -163,7 +179,7 @@ export async function handleTypoCheck(req: Request, res: Response) {
     }
 
     const data = (await response.json()) as OpenAIResponse
-    const content = data.choices[0]?.message?.content ?? ''
+    const content = extractOutputText(data)
     res.json(normalizeResult(JSON.parse(content)))
   } catch (error) {
     console.error('Failed to check for typos:', error)
