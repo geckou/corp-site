@@ -163,7 +163,8 @@ export async function handleTypoCheck(req: Request, res: Response) {
         input: `メールアドレス: ${email}\n氏名: ${name}\n問い合わせ本文: ${message}`,
         text: { format: { type: 'json_object' } },
         reasoning: { effort: OPENAI_REASONING_EFFORT },
-        // 問い合わせ内容を OpenAI 側に保存させない（Responses API は既定で保存する）
+        // 応答を OpenAI 側に保存させない（Responses API は既定で保存する）。
+        // 不正利用監視のログ（入力・応答を含む）は別扱いで、これでは止められない
         store: false,
       }),
     })
