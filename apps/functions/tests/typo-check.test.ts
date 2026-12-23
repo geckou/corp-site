@@ -39,7 +39,13 @@ function makeOpenAIResponse(content: object | string, status = 200) {
     ok: status >= 200 && status < 300,
     status,
     json: vi.fn().mockResolvedValue({
-      choices: [{ message: { content: jsonStr } }],
+      output: [
+        { type: 'reasoning', summary: [] },
+        {
+          type: 'message',
+          content: [{ type: 'output_text', text: jsonStr }],
+        },
+      ],
     }),
     text: vi.fn().mockResolvedValue(jsonStr),
   }
@@ -130,7 +136,7 @@ describe('POST /contact/typo-check', () => {
       expect((res.body as { issues: unknown[] }).issues).toHaveLength(2)
     })
 
-    it('OpenAI に gpt-4o-mini + json_object 形式で送信する', async () => {
+    it('OpenAI の Responses API に gpt-6-luna + json_object 形式で送信する', async () => {
       mockFetch.mockResolvedValueOnce(
         makeOpenAIResponse({ ok: true, issues: [] })
       )
@@ -141,14 +147,16 @@ describe('POST /contact/typo-check', () => {
       await handleTypoCheck(req, res as unknown as Response)
 
       expect(mockFetch).toHaveBeenCalledWith(
-        'https://api.openai.com/v1/chat/completions',
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining('"model":"gpt-4o-mini"'),
-        })
+        'https://api.openai.com/v1/responses',
+        expect.objectContaining({ method: 'POST' })
       )
       const body = JSON.parse(mockFetch.mock.calls[0][1].body)
-      expect(body.response_format).toEqual({ type: 'json_object' })
+      expect(body.model).toBe('gpt-6-luna')
+      expect(body.text).toEqual({ format: { type: 'json_object' } })
+      expect(body.reasoning).toEqual({ effort: 'none' })
+      expect(body.store).toBe(false)
+      expect(body.instructions).toContain('タイポ')
+      expect(body.input).toContain('問い合わせ本文: お問い合わせです。')
     })
   })
 
@@ -254,6 +262,29 @@ describe('POST /contact/typo-check', () => {
 
     it('OpenAI が 5xx を返した場合、502 を返す', async () => {
       mockFetch.mockResolvedValueOnce(makeOpenAIResponse('', 502))
+
+      const req = createMockRequest(validFields)
+      const res = createMockResponse()
+
+      await handleTypoCheck(req, res as unknown as Response)
+
+      expect(res.statusCode).toBe(502)
+    })
+
+    it('返答に output_text が無い場合（拒否など）、502 を返す', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue({
+          output: [
+            {
+              type: 'message',
+              content: [{ type: 'refusal', refusal: 'お答えできません' }],
+            },
+          ],
+        }),
+        text: vi.fn().mockResolvedValue(''),
+      })
 
       const req = createMockRequest(validFields)
       const res = createMockResponse()
