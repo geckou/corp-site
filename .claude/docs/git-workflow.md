@@ -86,10 +86,12 @@ git merge origin/release/1.0.0      # そのリリースに載せる場合のみ
 `git checkout -b claude/Whatever feat/existing` は通らない（`claude/` を付けるだけで
 命名・分岐元の検査を外せる、では意味がないため）。**`claude/*` を自分で切らないこと。**
 
-次の操作は禁止ではないが、実行前にユーザーへの確認を求める（CLAUDE.md「自律性の境界」で
+次の操作は禁止ではないが、実行前にユーザーへの確認を求める（`.claude/rules/workflow.md`「自律性の境界」で
 「その場で止めて聞く」に置いているもの）。
 
-- `gh pr merge`（PR のマージ。マージの判断は人がする）
+- `gh pr merge` のうち、リリースの PR と、人の判断が要る・確かめられない PR のマージ
+  （→「PR を出してからマージまで」）。CI が実行中・Copilot の指摘が残るなど、Claude が直せる理由の
+  あるマージは確認ではなくブロックする
 - ブランチの削除（`git branch -d/-D`、`git push --delete`、`git push origin :<branch>`、`git push --prune`）
 - 作業ブランチへの force push（`production` / `release/*` へのものは禁止）
 - タグの force push（リモートのタグを別のコミットへ動かす操作）
@@ -111,61 +113,39 @@ git merge origin/release/1.0.0      # そのリリースに載せる場合のみ
 環境は `develop` / `staging` / `production` の3つ。**環境とブランチは 1対1 ではない。**
 ブランチの種類に応じてデプロイ先が決まる。
 
-### Firebase プロジェクトの持ち方は2通りある
+### Firebase プロジェクトは 1 つに相乗りさせる
 
-環境をどう Firebase プロジェクトへ割り当てるかは、**プロジェクトの規模で選ぶ**。
-どちらも `.firebaserc` の `projects` で表す（`yarn setup` が対話で聞く）。
-
-| | **A: 環境ごとにプロジェクトを分ける** | **B: 1 プロジェクトに相乗りさせる** |
-| --- | --- | --- |
-| Firebase プロジェクト | 3つ | 1つ |
-| Hosting | プロジェクトごとに 1 サイト | **環境ごとにサイトを分ける必要がある**（手動設定。分けないと環境を配り分けられない）|
-| 本番データ・本番ユーザー | 触れない | develop / staging から**触れる** |
-| Auth のユーザープール | 環境ごとに分断（本番と同じアカウントで開発時の確認ができない）| 共通 |
-| Functions / Firestore ルール | 環境ごとに検証できる | **環境で分けられない**（全環境で同じもの）|
-| モバイルの `GoogleService-Info.plist` / `google-services.json` | 環境ごとに必要（Expo の設定と配信構成も分岐する）| 1セット |
-| サービスアカウント発行と IAM 付与（→「先にサービスアカウントへ IAM ロールを付与する」）| プロジェクトごとに繰り返す | 1回 |
-| Blaze の課金先・予算アラート・GCP API 有効化 | 3つ | 1つ |
-| Firestore のデータ投入・インデックス作成 | 環境ごと | 1回 |
-
-**A が既定**（`.firebaserc` のプレースホルダも A）。本番データを壊しうる操作を仕組みで
-遮断できるため、本番に実ユーザーのデータが乗るなら A を選ぶ。**B は、その遮断を
-「Functions / Firestore を環境で検証できない」というトレードオフと引き換えに手放す代わりに、
-上表の右列ぶんの初期構築・維持コストを 1/3 にする。** LP・社内ツール・PoC のように
-関数とルールがほとんど動かないものでは、A のコストが機能開発より重くなることがある。
+develop / staging / production は **1 つの Firebase プロジェクトに同居させる**。`.firebaserc` の
+`projects` では、3 つの環境エイリアスが同じプロジェクト ID を指す（`yarn setup` が対話で書き込む）。
 
 ```jsonc
-// A: 環境ごとにプロジェクトを分ける（既定）
-"projects": { "default": "myapp-develop", "develop": "myapp-develop", "staging": "myapp-staging", "production": "myapp-production" }
-
-// B: 1 プロジェクトに相乗りさせる（Hosting サイトで分ける。→「Hosting のターゲットは環境名に合わせる」）
 "projects": { "default": "myapp", "develop": "myapp", "staging": "myapp", "production": "myapp" }
 ```
 
-> ⚠️ **B では `functions` / `firestore` / `storage` が環境で分かれない。** `deploy.sh` は
-> `.firebaserc` を読んでこれを検出し、**同じプロジェクトを共有する環境のうち最も本番側の
-> 1つ（通常は `production`）以外では、この3つを既定のデプロイ対象から外す**
-> （→「デプロイ対象は `.firebaserc` の構成から決まる」）。`yarn deploy:develop` が
-> 本番の関数とルールを上書きしないのは、この絞り込みのおかげ。**外した対象は
-> `--only` で明示すれば配れる**ので、遮断ではなく「既定を安全側に倒す」だけ。
+環境ごとにプロジェクトを分ける構成は持たない（#408）。Auth のユーザープール・モバイルの
+`GoogleService-Info.plist` / `google-services.json`・サービスアカウントの IAM 付与・Blaze の課金先が
+3 セットになるコストに見合わず、派生プロジェクトでは選ばれなかったため。
 
-> ⚠️ **B では Hosting サイトを分けるまで、配る側以外の環境は hosting も配れない。** サイトが
-> 1 つのままだと `develop` も `production` も同じサイトを指すため、`yarn deploy:develop` が
-> 本番サイトを develop のビルドで上書きする。`deploy.sh` は **`firebase.json` の `hosting` に
-> その環境名のターゲット（`target` / `site`）があるか**を見て、無ければ `hosting` も既定から
-> 外し、配る前に止まる（配る側 = `production` は止まらない）。サイトの分け方は
-> 「Hosting のターゲットは環境名に合わせる」。
+プロジェクト単位でしか存在しないものは、環境ごとに次のように扱う。
 
-後から A へ移行することはできる（プロジェクトを作り、`.firebaserc` を書き換え、
-データと Auth を移す）。移行のコストは、そのとき本番に溜まっているデータの量で決まる。
+| もの | 環境ごとの扱い | 詳細 |
+| --- | --- | --- |
+| Hosting | **環境ごとにサイトを分ける**（手動設定。分けるまで develop / staging は hosting を配れない）| 「Hosting のターゲットは環境名に合わせる」 |
+| Functions | **環境別の関数は環境ごとに配る**（`develop-api` / `staging-api` / `api`）。全環境共通の関数は production でだけ配る | 「Functions は環境別と全環境共通に分けて配る」 |
+| Firestore（データ・ルール・インデックス） | **環境ごとに名前付きデータベースを持つ**（`develop` / `staging` / 本番は `(default)`）。ルールとインデックスは各環境のデプロイがその環境のデータベースへ配る | 「Firestore は環境ごとにデータベースを分ける」 |
+| Storage のルール | **環境で分けられない**（全環境で 1 つ）。production のデプロイでだけ配る | 「デプロイ対象は環境ごとに決まる」 |
+| Storage のファイル・Auth のユーザー | 全環境で共通。develop / staging から本番のファイルとユーザーに**触れる** | — |
+
+> ⚠️ **Storage と Auth は環境で分かれない。** develop / staging から本番のファイルとユーザーに触れる。
+> 環境ごとに分けたいファイルはパスを分ける（`storage.rules` で環境のプレフィックスを切る等）。
 
 ### 環境
 
-| 環境         | Firebase プロジェクト（A の場合） | 用途                   |
-| ------------ | ------------------------- | ---------------------- |
-| `develop`    | `your-project-develop`    | 開発中の動作確認       |
-| `staging`    | `your-project-staging`    | リリース前 QA          |
-| `production` | `your-project-production` | 本番                   |
+| 環境         | デプロイ元                     | 用途                   |
+| ------------ | ------------------------------ | ---------------------- |
+| `develop`    | 手元（`yarn deploy:develop`）  | 開発中の動作確認       |
+| `staging`    | `release/*` / `hotfix/*` の push | リリース前 QA          |
+| `production` | `production` へのマージ         | 本番                   |
 
 ### ブランチ運用
 
@@ -286,7 +266,7 @@ Cloud Functions と SSR 関数が別々の理由で解決に失敗し、デプ�
 どちらも同期で配られるので、除外して自分の版を持つ場合も約束のほうは保つ。
 
 **逆に、書き換えないなら除外しないほうがよい。** デプロイ対象の絞り込み（→「デプロイ対象は
-`.firebaserc` の構成から決まる」）や env の退避のような、テンプレート側の修正が届かなくなる。
+環境ごとに決まる」）や env の退避のような、テンプレート側の修正が届かなくなる。
 
 #### 関数の削除に確認が入る
 
@@ -311,11 +291,12 @@ hosting やルールでは確認を飛ばすだけだが、functions では取�
 
 ### Hosting のターゲットは環境名に合わせる
 
-既定は 1 環境 = 1 Firebase プロジェクトで、`firebase.json` の `hosting` も 1 つ。この構成では
-`deploy.sh` は `firebase deploy --only hosting` を 1 回実行するだけで、以下は関係ない。
+全環境が 1 つの Firebase プロジェクトに同居するため、**Hosting は環境ごとにサイトを分ける。**
+テンプレート既定の `firebase.json` は `hosting` が 1 つ（ターゲット指定なし）で、このままでは
+production しか hosting を配れない（develop / staging は既定の対象から外れる。→「デプロイ対象は環境ごとに決まる」）。
 
-1 つの Firebase プロジェクトに複数のサイトを相乗りさせる場合（`.firebaserc` の `targets` に
-サイトを並べ、`firebase.json` の `hosting` を配列にする構成）は、**ターゲット名を環境名
+サイトを分けるには、Firebase コンソールで環境ぶんのサイトを作り、`firebase target:apply hosting <環境名> <サイト ID>`
+で `.firebaserc` の `targets` に並べ、`firebase.json` の `hosting` を配列にする。**ターゲット名は環境名
 （`develop` / `staging` / `production`）に揃えること。** `deploy.sh` は環境名と一致する
 ターゲットだけに配る。
 
@@ -346,27 +327,32 @@ DEPLOY_HOSTING_TARGETS='production lp-production' yarn deploy:production
 
 判定は `scripts/lib/hosting-targets.mjs` にあり、`scripts/test-deploy-targets.sh` が回帰テストする。
 
-### デプロイ対象は `.firebaserc` の構成から決まる
+### デプロイ対象は環境ごとに決まる
 
 `--only` を付けずに `deploy.sh` を実行したときのデプロイ対象（既定のターゲット）は、
-層構成（`firestore` / `storage` / `functions` を持つか）と **`.firebaserc` の `projects`** から決まる。
+層構成（`firestore` / `storage` / `functions` を持つか）と**環境**から決まる。
 
-`projects` で複数の環境が**同じ Firebase プロジェクト ID** を指している場合（→「Firebase
-プロジェクトの持ち方は2通りある」の B）、`functions` / `firestore` / `storage` は環境で
-分けられない。そこで **同じプロジェクトを共有する環境のうち、最も本番側の 1つだけ**
-（`develop` < `staging` < `production` の順。全部が同じプロジェクトなら `production`）が
-既定でそれらを配り、**他の環境では既定から外す**。
+| ターゲット | develop / staging | production |
+| --- | --- | --- |
+| `functions` | `functions:<環境名>`（環境別の関数のグループ） | `functions:<名前>`（環境別 + 全環境共通の関数を 1 つずつ） |
+| `firestore` | `firestore:<環境名>`（その環境の名前付きデータベース） | `firestore`（`(default)`） |
+| `storage` | **外す**（全環境で 1 つのため） | 配る |
+| `hosting` | この環境名の Hosting ターゲットがあれば配る。無ければ**外す** | 配る |
 
 ```
-$ bash scripts/deploy.sh develop      # B の構成（3環境が同じプロジェクト・サイトは分けてある）
-[warn] develop は staging / production と同じ Firebase プロジェクト（myapp）を指しています。
-[warn]   環境で分けられない functions / firestore / storage は既定のデプロイ対象から外しました。
-[warn]   この環境から配るなら明示してください: bash scripts/deploy.sh develop --only functions,firestore,storage
+$ bash scripts/deploy.sh develop      # サイトは分けてある
+[warn] storage は環境で分けられない（全環境で 1 つ）ため、develop の既定のデプロイ対象から外しました。
+[warn]   production へのデプロイで配られます。この環境から配るなら明示してください:
+[warn]   bash scripts/deploy.sh develop --only storage
 ```
 
-外した対象は **`--only` で明示すれば配れる**（止めはしない。ただし他の環境にも同じものが
-配られることを警告する）。CI（`.github/workflows/deploy.yml`）も同じ判定を通すため、
-B の構成では `release/*` への push で関数やルールが自動デプロイされることはない。
+外した `storage` は **`--only` で明示すれば配れる**（止めはしない。ただし全環境に
+同じものが配られることを警告する）。CI（`.github/workflows/deploy.yml`）も同じ判定を通すため、
+`release/*` への push で Storage のルールが自動デプロイされることはない。
+`--only firestore` は `functions` と同じく**環境のデータベースへ展開する**（staging から本番の
+`(default)` へ配らないため）。`firestore:<ID>` の個別指定は素通しし、自分のデータベースの外なら
+警告する（`firestore:rules` / `firestore:indexes` は firebase CLI が `(default)` へ配る。`firebase.json` の
+`firestore` を配列にしている場合は全データベースへ配る）。
 
 **`hosting` だけは扱いが違う。** 判定の基準は「**`firebase.json` の `hosting` にその環境名の
 ターゲット（`target` / `site`）があるか**」で、`hosting-targets.mjs` が環境名で絞り込める形と
@@ -375,13 +361,151 @@ B の構成では `release/*` への push で関数やルールが自動デプ�
 回避も案内しない**（`--only hosting` を明示すれば配れてしまうので、そのときは警告を出す）。
 配る先を `DEPLOY_HOSTING_TARGETS` で明示しているときは、選んだのが人なので外さない。
 
-配る側でない環境で、既定の対象が全て外れた場合、`deploy.sh` は配るものが無いことを告げて
-終了する（配る側 = 通常 `production` はこの絞り込みを受けないので、そこからは配れる）。
-
-A の構成（環境ごとにプロジェクトを分ける）では何も変わらない — 共有している環境が無いため、
-既定のターゲットはそのまま使われる。
+develop / staging で既定の対象が全て外れた場合、`deploy.sh` は配るものが無いことを告げて終了する。
 
 判定は `scripts/lib/deploy-targets.mjs` にあり、`scripts/test-deploy-targets.sh` が回帰テストする。
+
+### Firestore は環境ごとにデータベースを分ける
+
+Firestore は環境ごとに**名前付きデータベース**を持つ（Q-007）。データもルールもインデックスも環境で分かれ、
+`.env.<環境名>` にデータベース ID を設定すれば develop / staging から本番のデータには触れない
+（未設定のままだと `(default)` = 本番を使う。下記）。ルールは `release/*` の push で staging のデータベースへ先に
+配られ、production へのマージで本番へ出る。
+
+| 環境 | データベース ID | アプリが読む値（`.env.<環境名>`） |
+| --- | --- | --- |
+| develop | `develop` | `NEXT_PUBLIC_FIRESTORE_DATABASE_ID=develop` / `FIRESTORE_DATABASE_ID=develop` |
+| staging | `staging` | `NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging` / `FIRESTORE_DATABASE_ID=staging` |
+| production | `(default)` | どちらも空 |
+
+- **ID は環境名で固定。** `deploy.sh` はこの対応（`deploy-targets.mjs` の `firestoreDatabaseFor`）で配る先を
+  決める。アプリの値が食い違う・2 つのキーの片方だけを設定している・2 つの値が違うと
+  `yarn env:<環境名>`（`use-env.sh`）がエラーで止まる。develop / staging で両方とも未設定なら止めずに
+  警告する（`(default)` = 本番のデータを使う。この仕組みを取り込む前の派生のため）
+- **読む場所。** Web のクライアント（`firebase-firestore.ts`）と SSR の firebase-admin（`firebase-admin.ts`）は
+  `NEXT_PUBLIC_FIRESTORE_DATABASE_ID`、Functions（`src/lib/firestore.ts` の `getDb()`）と Mobile
+  （`app.config.ts` の `extra.firestoreDatabaseId`）は `FIRESTORE_DATABASE_ID`。**引数なしの `getFirestore()` は
+  常に `(default)` を返す**ので、Functions では `getDb()` を使う。Mobile の EAS ビルドは `use-env.sh` を通らないので、
+  EAS の環境変数にも `FIRESTORE_DATABASE_ID` を入れる
+- **エミュレーターでは `(default)` を使う。** `firebase.json` の `firestore` は `(default)` を指す 1 つのまま
+  持ち、エミュレーターのルールはそれに対して読み込まれる。配列にしてデータベースを並べると、エミュレーターは
+  「複数のデータベースは未対応」としてルールを読まず、手元で全ての読み書きが通る（firebase-tools 15 の
+  `emulator/controller.js`）。そのため develop / staging へは、`deploy.sh` が `database` だけを差し替えた
+  一時的な設定ファイル（`.firebase-firestore.<ID>.json`）を作って `--config` で配る
+- **データベースは先に作る。** firebase CLI は無いデータベースを location 未指定なら `nam5`（米国）に
+  黙って作り、リージョンは後から変えられない。`deploy.sh` は無いデータベースへは配らずに飛ばし、作り方を出す。
+  `(default)` と同じリージョンで作る:
+
+  ```bash
+  gcloud firestore databases create --database=develop --location=asia-northeast1 --project=<プロジェクト ID>
+  ```
+
+  ```bash
+  gcloud firestore databases create --database=staging --location=asia-northeast1 --project=<プロジェクト ID>
+  ```
+
+- **Storage と Auth は分かれない。** ファイルとユーザーは全環境で共通のまま（「Firebase プロジェクトは 1 つに相乗りさせる」）
+- **`firebase.json` の `firestore` を配列にした派生**（エミュレーターのルールを諦めて、データベースを並べた構成）でも
+  配れる。develop / staging は `firestore:<ID>`、production は `firestore:(default)` に絞って配る（`--only firestore`
+  のままだと firebase CLI が全データベースへ配り、staging のルールを本番の版で上書きするため）
+- **未確認:** 名前付きデータベースでの課金・無料枠の扱いと、実プロジェクトでの `firestore:databases:get` の
+  エラー文言（`deploy.sh` は `NOT_FOUND` / `HTTP Error: 404` / `(404)` を含むかで「無い」と判断し、それ以外の失敗は止める）
+
+### Functions は環境別と全環境共通に分けて配る
+
+関数は 1 つのプロジェクトに全環境ぶんが並ぶ。**関数ごとに、どちらに属するかを宣言する。**
+
+| 分類 | 例 | develop / staging | production |
+| --- | --- | --- | --- |
+| **環境別**（`perEnvironment`） | HTTP API（クライアントが環境ごとの URL を叩くもの） | `<環境名>-<名前>`（`staging-api`）で配る | `<名前>`（`api`）で配る |
+| **全環境共通**（`shared`） | Firestore / Storage / Auth のトリガー、スケジュール実行 | 配らない | `<名前>` で配る |
+
+> ⚠️ **イベントで起動する関数（Firestore / Storage / Auth のトリガー）は `shared` に置く。** Storage と
+> Auth は全環境で 1 つなので、環境別にすると `develop-onUserCreate` / `staging-onUserCreate` / `onUserCreate` の
+> 3 つが**同じ本番の書き込みで全部発火する**（副作用が 3 回走り、develop / staging のコードが本番データを
+> 処理する）。Firestore のトリガーは `database` を指定しなければ `(default)`（本番）だけを見るので、
+> `shared` に置けば本番の書き込みでだけ動く（develop / staging のデータでは発火しない）。
+> 環境別にしてよいのは HTTP のように呼び出し側が環境を選ぶ関数だけ。
+
+宣言は 2 か所にあり、一致していることを `apps/functions/tests/function-environments.test.ts` が検査する。
+
+- `apps/functions/src/index.ts` — 環境別の関数は production の名前で export し、`develop` / `staging` の
+  グループには環境ごとに作った別のインスタンス（`createApi(<環境名>)`）を入れる。全環境共通の関数は
+  production の名前でだけ export する
+- `apps/functions/function-environments.json` — 名前の一覧。`deploy.sh` / `deploy.yml` はこれだけを読んで
+  `firebase deploy --only functions:<…>` を組み立てる（ビルドせずに決められるようにするため）
+
+```jsonc
+// apps/functions/function-environments.json
+{ "perEnvironment": ["api"], "shared": ["dailyCleanup"] }
+```
+
+```ts
+// apps/functions/src/index.ts
+export { api }                                  // production
+export { dailyCleanup } from './scheduled'      // 全環境共通
+export const develop = { api: createApi('develop') } // develop-api
+export const staging = { api: createApi('staging') } // staging-api
+```
+
+関数を足したら両方に書く。index.ts にだけ足した関数はどの環境のデプロイにも載らず、
+宣言にだけある名前は `firebase deploy` が「一致する関数が無い」で落ちる。どちらもテストで止まる。
+
+**本番の関数は production へのデプロイまで変わらない。** `release/*` の push で配られるのは
+`functions:staging` だけで、`--only` で指定しなかった関数は前の版のまま残る。staging で関数を
+確かめてから、production へのマージで本番に出せる。
+
+- **env は環境ごとに入る。** `deploy.sh` は配る前に `use-env.sh <環境名>` で `apps/functions/.env` を
+  その環境の値で作り直すので、`staging-api` は `.env.staging` の値（`ALLOWED_ORIGINS` など）で動く
+- **クライアントは環境ごとの URL を env で選ぶ。** `.env.staging` の `NEXT_PUBLIC_API_BASE_URL` /
+  `EXPO_PUBLIC_API_BASE_URL` は `…/staging-api` を指す（`.env.example` 参照）
+- **production の名前は変えない。** 既存の関数を環境別にするときも、production では今の名前のまま
+  配られるので、配信済みのクライアントが持つ URL は壊れない
+- **Secret Manager のシークレットは名前で環境を分ける。** 同じ名前の `defineSecret` は全環境の関数に
+  同じ値がマウントされるため、環境別の関数は環境ごとに別名のシークレットを宣言する（課金は
+  `STRIPE_SECRET_KEY_STAGING` など）。`index.ts` のグループは
+  `createApi(<環境名>)` で環境ごとに別のインスタンスを作り、production の `api` を使い回さない
+- **`--force` の削除は `--only` の範囲に閉じる。** `functions:staging` で配れば、消えるのは staging の
+  グループから外した関数だけ（firebase-tools の `deploy/functions/delete.js` がフィルタで絞る）。
+  裏返すと、**production から外した関数は自動では消えない**。`index.ts` と宣言から消したうえで
+  `firebase functions:delete <名前>` で消す
+- **`--only functions` の明示指定も展開する。** staging から `firebase deploy --only functions` を
+  そのまま流すと、本番の関数まで staging の env で上書きされるため。`functions:<名前>` の
+  個別指定は素通しする（自分のグループの外なら警告する）
+- 宣言ファイルが無い派生（この仕組みを取り込む前の `apps/functions`）では、develop / staging は
+  関数を配らず、production は従来どおり `functions` を全部配る
+
+### 既存の派生プロジェクトの移行
+
+`scripts/` と `.github/workflows/` は Template Sync で届くが、`.firebaserc`・`firebase.json`・`apps/` は
+届かない（`.templatesyncignore`）。同期を取り込んだ派生は、構成に応じて次を手で行う。
+
+**旧構成（環境ごとにプロジェクトを分ける）からの移行。** `.firebaserc` で develop / staging と
+production が別のプロジェクトを指していると、`deploy.sh` と `deploy.yml` は**エラーで止まる**
+（環境名だけで配るものを決めるため、そのまま流すと staging 専用のプロジェクトに何も配られない
+状態が緑のまま続く）。1 つのプロジェクトへ寄せる（データと Auth の移行を伴う）か、
+移行するまで `.templatesyncignore` に `scripts/deploy.sh` / `scripts/lib/deploy-targets.mjs` /
+`.github/workflows/deploy.yml` を足して旧版を持ち続ける。
+
+**Firestore を環境ごとのデータベースへ分ける。** 同期を取り込むと、develop / staging のデプロイは
+`firestore:<環境名>` を配ろうとする。データベースが無いうちは警告して飛ばすだけで、アプリは従来どおり
+`(default)` を使う（`.env.<環境名>` に ID を書くまで）。分けるときは:
+
+1. `develop` / `staging` のデータベースを作る（「Firestore は環境ごとにデータベースを分ける」）
+2. `apps/` のコードを Firestore の ID を読む形にする（テンプレートの `firebase-firestore.ts` /
+   `firebase-admin.ts` / `apps/functions/src/lib/firestore.ts` / Mobile の `firebase.ts`）。Functions で
+   `getFirestore()` を直接呼んでいる箇所は `getDb()` に置き換える
+3. `.env.develop` / `.env.staging`（と CI の `ENV_FILE_STAGING`、EAS の環境変数）に ID を書く
+4. 必要なら本番のデータを staging へ写す（`gcloud firestore export` / `import`。データベース ID を指定する）
+
+**関数の宣言を持ち込む。** 宣言ファイルが無いうちは、develop / staging は関数を配らず、production は
+従来どおり `functions` を全部配る。宣言を足すときは**次の 3 つを同じ PR で**行う。宣言（JSON）だけを
+足すと production の配り方が `functions` から `functions:<名前>` に変わり、**宣言から漏れた既存の
+関数が production で配られなくなる**。
+
+1. `apps/functions/function-environments.json` に**既存の関数を全て**分類して書く
+2. `apps/functions/src/index.ts` に `develop` / `staging` のグループを足す（テンプレートの `index.ts` 参照）
+3. `apps/functions/tests/function-environments.test.ts` をテンプレートから持ち込み、宣言漏れが無いことを確かめる
 
 ### CI 用 GitHub Secrets の登録
 
@@ -421,7 +545,7 @@ lacks IAM permission "cloudscheduler.jobs.update"
 
 どちらもワークフローが数分走ってから落ちるため、ロールを 1 つずつ足して再実行する往復になる。
 **CI からデプロイする Firebase プロジェクトごとに同じ作業を繰り返す**ので、
-初回デプロイの前に以下をまとめて付与しておく（1 プロジェクトに環境を相乗りさせる構成なら 1 回で済む）。
+初回デプロイの前に以下をまとめて付与しておく。
 
 ```bash
 SA=firebase-adminsdk-xxxxx@<project-id>.iam.gserviceaccount.com
@@ -446,13 +570,10 @@ done
 | `roles/artifactregistry.admin` | Functions のコンテナイメージ push |
 | `roles/serviceusage.serviceUsageConsumer` | `ensuring required API ... is enabled` のチェック |
 
-**対象はプロジェクトごと。** CI からデプロイするのは staging と production の 2 つ
-（develop は CI からデプロイしないため不要）で、**`FIREBASE_SERVICE_ACCOUNT` は 1 つの鍵を
-両環境で共用する**。相乗り構成（B）では staging と production が同じプロジェクトなので、
-このループは 1 回だけ実行する。つまり既定では、**1 つの SA に対して staging / production の各プロジェクトで
-上のループを実行する**（`add-iam-policy-binding` のメンバーには別プロジェクトの SA も指定できる）。
-環境ごとに鍵を分ける構成にした場合（この節の後半の GitHub Environment）は、それぞれの SA に
-それぞれのプロジェクトで付与する。
+CI からデプロイするのは staging と production の 2 つ（develop は CI からデプロイしないため不要）で、
+**`FIREBASE_SERVICE_ACCOUNT` は 1 つの鍵を両環境で共用する**。どちらも同じプロジェクトなので、
+このループは 1 回だけ実行する。環境ごとに鍵を分ける構成にした場合（この節の後半の GitHub Environment）は、
+それぞれの SA に同じプロジェクトで付与する。
 
 #### 残り 2 つのロールは対象を絞って付ける
 
@@ -550,6 +671,12 @@ gcloud services enable cloudfunctions.googleapis.com \
 代わりに `.github/workflows/mobile-release.yml` が、**`apps/mobile/app.config.ts` の `version` を
 上げた変更が `production` に入ったとき**に EAS でビルドし、ストアへ提出する。
 
+設定ファイルは `app.config.js` でもよい（Expo はどちらも受け付け、移植したプロジェクトは `.js` が多い）。
+ワークフローは両方を起動条件に持ち、実在する方を読む。**両方ある・どちらも無いときはジョブを失敗させる**
+（黙ってスキップすると、ストアに出したつもりで出ていない状態に気付けないため。#410）。
+`mobile-release.yml` は Template Sync の対象なので、派生側で `.js` 向けに書き換えないこと（同期で戻る）。
+`version` の読み取り（コメントの除去を含む）は `scripts/test-mobile-release-version.sh` が固定している。
+
 ```
 eas build --profile production --platform <ios|android|all> --auto-submit --no-wait
 ```
@@ -563,9 +690,18 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 - **「version を上げた = モバイルを出す」に揃えている。** iOS は審査済みの version への
   追加アップロードを拒否するため、version を上げずに自動で作ると失敗する。Web だけの
   リリースでは version を触らなければ何も起きない
-- **version は評価せず、行を文字列で比べる。** push の直前のコミットと今回とで、
-  `app.config.ts` の最初の `version: '…'` の行が違えば提出する。`version` は文字列リテラルで
-  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）
+- **version は評価せず、文字列として値を取り出して比べる。** push の直前のコミットと今回とで、
+  `app.config.ts`（`.js`）の最初の `version: '…'` の値が違えば提出する（引用符や空白だけの違いでは
+  提出しない）。1 行で書いた `module.exports = { expo: { version: '…' } }` でも拾う。コメント
+  （行末の `//` と、行をまたぐものを含む `/* … */`。文字列と正規表現リテラルの中の `/*` や `//` は除く）は先に落とす。
+  `'` と `"` の文字列は 1 行で閉じている前提で読む（`` ` `` は行をまたいでよい）。`version` は文字列リテラルで
+  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）。
+- **設定ファイルに `version` のリテラルが無ければ `app.json` の `expo.version` を見る。** `app.config.js` が
+  `app.json` を継承して `extra` だけ足す構成（移植したプロジェクトに多い）では version が `app.json` に
+  あるため、`app.json` も起動条件に入れてある。直前のコミットも同じ規則で読むので、version を
+  `app.config.*` から `app.json` へ移しただけなら値が同じで提出しない。
+  `expo.version` より前に `version:` というキーを持つ別のオブジェクト（プラグインの設定等）を
+  置くと、そちらを拾うので避ける
 - **buildNumber / versionCode は手で管理しない。** `eas.json` の `appVersionSource: remote` と
   `production.autoIncrement` で EAS 側が増やす
 - **ビルドの完了は待たない**（`--no-wait`）。ワークフローは投入した時点で成功になる。
@@ -587,8 +723,11 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
    cd apps/mobile && npx eas-cli@latest build --profile production --platform all --auto-submit
    ```
 
-3. **`EXPO_TOKEN` を登録する。** expo.dev の Access tokens で発行し（個人のトークンではなく
-   Robot user のものを推奨）、リポジトリの Secrets に入れる。ワークフローが使う秘密はこれだけ
+3. **アプリが読む値を EAS の `production` 環境に登録する。** `apps/mobile/.env.local` は EAS に
+   届かないので、登録しないと起動直後に落ちるアプリがそのままストアへ出る。一覧は
+   `.claude/docs/architecture.md`「EAS ビルドに値を届ける」
+4. **`EXPO_TOKEN` を登録する。** expo.dev の Access tokens で発行し（個人のトークンではなく
+   Robot user のものを推奨）、リポジトリの Secrets に入れる。GitHub 側に置く秘密はこれだけ
 
    ```bash
    gh secret set EXPO_TOKEN
@@ -596,7 +735,7 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 
    未登録の間は、warning を出してスキップする（失敗にはしない）
 
-4. **片方のプラットフォームだけ自動で出すなら** Variables に `RELEASE_PLATFORM`（`ios` / `android` /
+5. **片方のプラットフォームだけ自動で出すなら** Variables に `RELEASE_PLATFORM`（`ios` / `android` /
    `all`。既定は `all`）を登録する。Play Console にアプリがまだ無いと EAS Submit が失敗するので、
    iOS だけ先に出す場合に使う。ワークフローのファイルは Template Sync の対象なので、書き換えずに
    Variables で切り替える
@@ -610,7 +749,8 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 version を上げる変更は、他の変更と同じ経路で `production` に入れる。
 
 1. `chore/bump-mobile-<バージョン>` を切り（切り方は他の作業ブランチと同じ →「作業ブランチの切り方」）、
-   `apps/mobile/app.config.ts` の `version` を上げる
+   `apps/mobile/app.config.ts`（`.js` の派生ではそちら。`app.json` から継承している場合は `app.json` の
+   `expo.version`）の `version` を上げる
 2. `release/*` へ PR でマージする（`release/*` への直接コミットは禁止）。この時点では
    何も提出されない — ワークフローが見るのは `production` への push だけ
 3. `release/*` → `production` の PR をマージすると、Web のデプロイ（`deploy.yml`）と並んで
@@ -654,10 +794,11 @@ gh api repos/{owner}/{repo}/rulesets \
 内容: production の削除・force push 禁止、PR 必須（**承認は 0 件**）、Required status checks（`guard` / `ci / ci`）。
 `hotfix/*` の緊急セルフマージを許す場合は、取り込み後に UI で bypass 設定を調整する。
 
-⚠️ **承認を既定で 0 件にしている理由。** このテンプレートは「PR を出すのは AI、マージの判断は人」
-（CLAUDE.md）というモデルで、**マージボタンを押す人間が既にゲートになっている**。ここを 1 件以上に
-すると、もう 1 人の人間を要求することになり、レビュー担当が実質 1 人の構成では**自分の PR を自分で
-承認できない**（GitHub の仕様）ため、出した PR が軒並みマージできなくなる。
+⚠️ **承認を既定で 0 件にしている理由。** 派生プロジェクトでは、`production` へのマージ（リリース）は
+人が判断する（`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
+ゲートになっている**。ここを 1 件以上にすると、もう 1 人の人間を要求することになり、レビュー担当が
+実質 1 人の構成では**自分の PR を自分で承認できない**（GitHub の仕様）ため、出した PR が軒並み
+マージできなくなる。
 
 承認 0 件でも、**PR 必須（直接 push 禁止）と Required status checks は効く** — この ruleset の
 主目的である「赤い PR をマージできなくする」は保たれる。複数人でレビューを回すプロジェクトは、
@@ -719,7 +860,7 @@ gh api repos/{owner}/{repo}/rulesets/{id} --method PUT --input -
 
 ### Free プランのプライベートリポジトリの場合
 
-マージ操作の強制はできない。branch-guard の可視化と運用規律（CLAUDE.md のマージルール）に依存することを、チームで共有しておく。
+マージ操作の強制はできない。branch-guard の可視化と運用規律（`.claude/rules/git.md` のマージルール）に依存することを、チームで共有しておく。
 
 ## CI の配布（reusable workflow）
 
@@ -886,8 +1027,9 @@ reusable workflow の `actions/checkout` は**呼び出し元のリポジトリ*
 外れると互換性の判断が効かなくなる**。
 
 **必須チェックにはしない。** 「規約違反は警告のみでコミットをブロックしない」という方針
-（CLAUDE.md）に揃え、マージするかどうかは人が決める。`.github/rulesets/production.json` の
-required status checks にも入れていない。
+（`.claude/rules/git.md`）に揃え、`.github/rulesets/production.json` の required status checks にも入れていない。
+ただし AI がマージするときは、赤いチェックが 1 つでも残っていればマージしない（`pre-git-guard.sh` が
+緑でないチェックのある PR のマージをブロックする）。
 
 これも reusable workflow として参照できる。
 
@@ -899,7 +1041,7 @@ jobs:
 
 ## Copilot の自動レビュー
 
-PR ごとに手でレビューを依頼しなくて済むよう、**Copilot code review を ruleset で常時 ON にする**。
+PR を開いたときのレビューを手で依頼しなくて済むよう（直して push したあとの再レビューは依頼する）、**Copilot code review を ruleset で常時 ON にする**。
 定義は `.github/rulesets/copilot-review.json`。取り込みは production の保護と同じ手順:
 
 ```bash
@@ -918,12 +1060,112 @@ gh api repos/{owner}/{repo}/rulesets \
 
 | パラメータ | 既定 | 意味 |
 | --- | --- | --- |
-| `review_on_push` | `false` | PR を開いたときだけレビューする。`true` にすると push のたびに走る（差分が細かいうちに気付けるが、コメントとコストは増える） |
+| `review_on_push` | `false` | PR を開いたときだけレビューする。`true` にすると push のたびに走る（差分が細かいうちに気付けるが、コメントとコストは増える）。`false` のまま指摘を直したら、再レビューは手で依頼する（→「PR を出してからマージまで」） |
 | `review_draft_pull_requests` | `false` | Draft のうちはレビューしない。`true` にすると人にレビューを頼む前に机上のミスを拾える |
 
 レビューの観点と言語は `.github/copilot-instructions.md` が決める。Copilot code review が
 使えるプラン・組織設定でない場合は取り込みが失敗する（その場合は `.github/workflows/claude.yml`
-の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。
+の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。auto-review だけの構成では
+Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（`.claude/rules/merge-flow.md`「止める条件」）。
+フックもマージを止めるので、リリースを含めて人が GitHub の画面でマージする。
+
+## PR を出してからマージまで
+
+`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
+止めるかは `.claude/rules/merge-flow.md` が正。
+
+### Copilot のレビューを待つ
+
+Copilot のレビューは PR を開いてから数分で届く。最新のレビューが最新のコミットに対するものかを見る。
+
+```bash
+gh pr view <番号> --json headRefOid --jq .headRefOid
+gh api "repos/{owner}/{repo}/pulls/<番号>/reviews?per_page=100" \
+  --jq '[.[] | select(.user.login == "copilot-pull-request-reviewer[bot]")] | last | {id, commit_id, body}'
+```
+
+`commit_id` が最新のコミットと違えば、まだ来ていない（1 分おきに見る）。15 分待っても来なければ
+下の再依頼を 1 度だけ行い、それでも来なければ止めてユーザーに伝える。
+
+### 指摘を読んで直す
+
+行への指摘に加えて、会話欄のコメントとレビューの本文（`gh pr view <番号> --comments`）も読む。
+Claude の自動レビュー（`claude.yml`）の指摘や、人の「マージを待って」はここに出ることがあり、
+フックはここまでは見ない。人の判断が要ることが書かれていれば止める。
+
+```bash
+gh api "repos/{owner}/{repo}/pulls/<番号>/reviews/<レビューの id>/comments?per_page=100" \
+  --jq '.[] | {id, path, line, body}'
+```
+
+- 正しい指摘は直す。差分の外にある同じ形の箇所も探して直す（同じ指摘を次の回でもらわないため）
+- 同意できない指摘は、その指摘に理由を返信する（理由は差分から読めるよう、コメントか命名にも入れる）。
+  **そのスレッドは resolve しない**。退けるかどうかは人の判断なので、スレッドが残ることでマージが止まる
+  - `gh api -X POST "repos/{owner}/{repo}/pulls/<番号>/comments/<指摘の id>/replies" -f body='<理由>'`
+- 直したら DoD を通し、セルフレビュー（`/review`）を指摘がなくなるまで回してから push する
+- **直した**自動レビュー（Copilot など bot）の指摘のスレッドは、返信せずに resolve する（返信は「同意できない」の
+  印で、返信のある未解決のスレッドはフックが人の判断に回す）。**人（本人を含む）が始めたスレッドは
+  resolve しない**。直しても残し、直したことをユーザーに伝える（resolve するかは人が決める）。Copilot は再レビューで同じ指摘を繰り返さないので、
+  最新のレビューが 0 件でも、前の回の指摘が残っていないかはスレッドでしか分からない
+  （`pre-git-guard.sh` は resolve していない自動レビューのスレッドが残っていれば、outdated でも止める。
+  指摘した行が変わっただけで直ったとは限らないため）
+- Copilot の旧形式の総評にある「信頼度が低くて伏せた指摘（Comments suppressed due to low confidence）」は
+  指摘に数えない。読んで、直すべきものがあれば直す
+
+```bash
+# スレッドの id（PRRT_…）と状態
+gh api graphql -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) {
+  pullRequest(number: $n) { reviewThreads(first: 100) { nodes { id isResolved isOutdated
+  comments(first: 1) { nodes { author { login } body } } } } } } }' \
+  -F o='{owner}' -F r='{repo}' -F n=<番号>
+gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }' \
+  -f id=<スレッドの id>
+```
+
+### もう一度レビューを依頼する
+
+`review_on_push` が `false`（既定）なので、push しただけでは再レビューされない。
+
+```bash
+gh pr edit <番号> --add-reviewer @copilot
+# 古い gh で @copilot を受け付けないときは REST で
+gh api -X POST "repos/{owner}/{repo}/pulls/<番号>/requested_reviewers" \
+  -f 'reviewers[]=copilot-pull-request-reviewer[bot]'
+```
+
+最新のコミットに対するレビューで、**行への指摘が 0 件**、総評が「Approval recommended」（旧形式なら
+「generated no comments / no new comments」）になるまで繰り返す（10 回回しても尽きなければ止める）。総評が「Changes recommended」なら直して再依頼する。
+「Needs a closer look」は回しても消えない（静的なレビューで確かめられない点がある）ので止める。
+同意できずに返信した指摘（resolve していないスレッド）が残っていれば、それも人の判断なので止める。
+人が退けるときは、ユーザーが「退けてマージしてよい」と言ってから `gh pr merge` を実行し、スレッドは
+resolve せずにフックの確認で承認してもらう。先に resolve した場合は、
+同じコミットのまま Copilot に再レビューを依頼すると、指摘 0 件のレビューで関門を通る。
+
+### マージする
+
+```bash
+gh pr checks <番号>                                  # 全部緑か（実行中なら待つ）
+gh pr view <番号> --json headRefOid --jq .headRefOid # レビューと CI を確かめたコミット
+gh pr merge <番号> --squash --match-head-commit <その SHA>
+```
+
+`--match-head-commit` は、確かめたあとに push されたコミットを一緒にマージしないため（違えば
+GitHub が断る）。マージは他のコマンドと繋げず単独で実行し、`--delete-branch` は付けない。
+
+`pre-git-guard.sh` がマージの手前で同じ条件（リリースでないこと・このリポジトリの自分の PR・
+`--match-head-commit` が最新コミット・CI が緑・Copilot の最新レビューが最新のコミット宛てで
+指摘 0 件・総評・未解決のスレッド）を確かめる。自分で直せる理由なら
+ブロックして理由を返し、人の判断が要るもの・確かめられないものはユーザーの承認を求める。どちらも
+迂回せず理由を直す。リリースの PR は人がマージする（頼まれたときだけ Claude が実行し、フックの確認で
+承認してもらう）。人の判断が要る理由と Claude が直せる理由が両方あるときは、直せる理由が先に返る。例外は、返信して残した
+自動レビューの指摘と、PR の情報が取れない・open でないなど確かめられないもので、その時点で承認を求める
+（後ろの検査は見ない）。承認の画面には、それまでに
+見つかった人の判断が要る理由がすべて並ぶ。
+
+`.claude/settings.json` は `"permissions": {"allow": ["Bash(gh pr merge:*)"]}` で `gh pr merge` を許可しているので、
+フックが通したマージは確認なしで実行される。許可していても、フックが止める（deny / ask）ものはそのまま止まる。
+毎回確認したい場合は、`settings.local.json` の `"permissions": {"ask": ["Bash(gh pr merge:*)"]}` で上書きする
+（ask は allow より優先される）。
 
 ## Template Sync の有効化（派生プロジェクト）
 
@@ -1150,7 +1392,7 @@ Run workflow を手で叩く。
 
 ## ブランチ名とコミットメッセージの補足
 
-CLAUDE.md には規則そのものを置き、その理由と例外の扱いをここに書く。
+`.claude/rules/git.md` には規則そのものを置き、その理由と例外の扱いをここに書く。
 
 `claude/*` の扱い（ハーネスが作るブランチで自分では切らない。検査の免除範囲）は
 「作業ブランチの切り方 > 機械的な強制」を参照。

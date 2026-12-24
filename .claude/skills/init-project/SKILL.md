@@ -37,10 +37,10 @@ node scripts/remove-layer.mjs mobile billing     # 例: Web のみ・課金な�
 yarn setup
 ```
 
-- `.firebaserc` のプレースホルダ（`your-project-develop` 等）を実際の Firebase プロジェクト ID に置換
-  （**環境ごとにプロジェクトを分けるか、1 つのプロジェクトに相乗りさせるかを対話で選ぶ。**
-  判断材料は `.claude/docs/git-workflow.md`「Firebase プロジェクトの持ち方は2通りある」。
-  規模に対して 3 プロジェクトが過剰なら相乗り構成を勧め、選んだ構成を `spec.md` に残す）
+- `.firebaserc` のプレースホルダ（`your-project-id`）を実際の Firebase プロジェクト ID に置換
+  （Firebase プロジェクトは 1 つで、develop / staging / production を相乗りさせる。
+  → `.claude/docs/git-workflow.md`「Firebase プロジェクトは 1 つに相乗りさせる」。
+  続けて環境ごとに Hosting サイトを分ける（→ 同「Hosting のターゲットは環境名に合わせる」））
 - `.env.develop` / `.env.staging` / `.env.production` / `.env.local` を `.env.example` から作成
 - Node.js / yarn / Firebase CLI のチェック、依存インストール
 - ブランチ保護ルールの取り込み（`production` と、`release/*` / `hotfix/*`。どちらも取り込むか対話で聞かれる）
@@ -176,7 +176,8 @@ grep -rn '@geckou/' $EXCLUDES .
 
 mobile 層を外した場合はこの手順を飛ばす。
 
-`apps/mobile/app.config.ts` の以下を変更する:
+`apps/mobile/app.config.ts` の以下を変更する（`app.config.js` に置き換えた派生ではそちら。
+`mobile-release.yml` はどちらも読むが、両方を置くと失敗する）:
 
 | 項目 | 現在値 | 変更内容 |
 |---|---|---|
@@ -188,8 +189,8 @@ mobile 層を外した場合はこの手順を飛ばす。
 
 ### 6. CLAUDE.md のプレースホルダ設定
 
-- プロジェクトドキュメント表の `<Figma URL>` を実際の Figma URL に置き換える
-- 「テンプレート起因の問題を親リポジトリに報告」セクションはそのまま残す（派生プロジェクトで使うルール）
+- 「プロジェクトドキュメント」の節の `<Figma URL>` を実際の Figma URL に置き換える
+- 「共通ルールの上書き」の節は（なし）のまま残す（共通ルールと違う方針を決めたときに書く場所。共通ルールそのものは `.claude/rules/` にあり、Template Sync で届く）
 
 ### 7. CI と依存更新をテンプレート参照に切り替える
 
@@ -209,7 +210,8 @@ gh api repos/{owner}/{repo}/rulesets \
   --input .github/rulesets/copilot-review.json
 ```
 
-PR ごとにレビューを依頼する手間が無くなる。`production.json` とは別の ruleset なので、
+PR を開いたときのレビューは自動で走る（指摘を直して push したあとの再レビューは依頼する。
+→ `.claude/docs/git-workflow.md`「PR を出してからマージまで」）。`production.json` とは別の ruleset なので、
 プランの都合で `production.json` を取り込めない場合でもこちらだけ入れられる。
 詳細は `.claude/docs/git-workflow.md`「Copilot の自動レビュー」を参照。
 

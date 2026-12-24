@@ -39,7 +39,7 @@ node scripts/remove-layer.mjs --target /tmp/x mobile    # 別のディレクト�
 | 対象 | 例 |
 | --- | --- |
 | ファイル・ディレクトリ | `apps/mobile/`、`firestore.rules` |
-| マーカーで囲まれた範囲 | `middleware.ts` のセッション Cookie 判定、`deploy.yml` の Expo ステップ（`ci.yml` / `smoke-test.yml` は `apps/mobile` の有無を実行時に判定するのでマーカーを持たない） |
+| マーカーで囲まれた範囲 | `proxy.ts` のセッション Cookie 判定、`deploy.yml` の Expo ステップ（`ci.yml` / `smoke-test.yml` は `apps/mobile` の有無を実行時に判定するのでマーカーを持たない） |
 | 依存・スクリプト | `apps/web` の `firebase`、ルートの `dev:mobile` |
 | 設定のキー | `firebase.json` の `functions`、`workspaces.nohoist` |
 | 環境変数 | `.env.example` の該当セクション |
@@ -92,7 +92,7 @@ node scripts/add-layer.mjs functions --dry-run          # 変更内容だけ表�
 
 ## マーカー
 
-1つのファイルに複数の層の内容が混ざる場合（`middleware.ts`・`.env.example`・CI 等）は、
+1つのファイルに複数の層の内容が混ざる場合（`proxy.ts`・`.env.example`・CI 等）は、
 コメントで範囲を囲む。
 
 ```ts
@@ -146,7 +146,7 @@ import { AuthProvider } from '@/components/auth/AuthProvider'
 - `mobile-release.yml`（EAS でのビルドとストア提出）。丸ごと mobile 層のものなので、
   mobile 層の `files` に登録してある（層を外すとファイルごと消える）
 
-同じ理由で、`.claude/hooks/` や `CLAUDE.md` のような第0層（制約層）も `files` には登録しない
+同じ理由で、`.claude/hooks/` や `.claude/rules/` のような第0層（制約層）も `files` には登録しない
 （→ CLAUDE.md「プロジェクト概要」の 2 層構成）。迷ったら
 **「その層を外したときに、このファイルは消えるべきか」**で判断する。消えないなら書かない。
 
@@ -185,6 +185,55 @@ core から加算で組み直した構成を、それぞれインストールし
 - 逆に `scripts/remove-layer.mjs` / `scripts/check-layers.mjs` は同期対象。マニフェストの形式を
   変えるときは、古いマニフェストでも動くか（キーが無くても既定値で動くか）に注意する
 - 層の構成を持たないプロジェクトは `layers.json` を削除してよい。検証はスキップされる
+
+### `layers.json` を持たない派生へ持ち込む
+
+`layers.json` は同期されないので、層構成を入れる前に作った派生には無い。無いままだと
+`check-layers.mjs` はスキップされ、`add-layer.mjs`（`/add-billing` などの層の追加）はマニフェストを
+読めずに落ちる。テンプレートのものを取り寄せ、派生の実態に合わせて刈り込む。
+
+1. テンプレートの `layers.json` を取り寄せる
+
+   ```bash
+   gh api repos/geckou/project-starter/contents/layers.json --jq '.content' | base64 -d > layers.json
+   ```
+
+2. **派生が持たない層を消す。** `layers` からその層の定義を消し、同期で入っている
+   その層のマーカー範囲（`layer:<層>:start` から `end` まで）も中身ごと消す。
+   `layer:billing,mobile:start` のように**複数の層を並べた範囲も、どれか 1 つを持たなければ消す**
+   （減算と同じ扱い。→「マーカー」）。残すと `check-layers.mjs` が「未定義の層のマーカーです」で
+   落ちる。どこにあるかは `git grep -nE 'layer:[a-z, ]*<層>'` で探す（`scripts/use-env.sh`、
+   `.claude/docs/architecture.md`、`.env.example` など）。消した範囲を説明している文章が
+   周りにあれば、あわせて直す。ただし層の仕組み自体のファイル（`scripts/lib/layers.mjs` の
+   `SELF_DOCUMENTING` に載っているもの。`layers.json`・`scripts/*-layer*.mjs`・本書など）に書かれた
+   マーカーは説明用の例なので消さない
+3. **残す層の項目を実態に合わせる。** 派生に無い `files` / `deps` / `scripts` / `json` / `replace`
+   を消す。`check-layers.mjs` が存在しないものを 1 件ずつ挙げるので、それを潰していく。
+   `apps/*` / `packages/*` の `package.json` に `private` も `publishConfig` も無いものがあれば、
+   それも指摘される（内部のものなら `"private": true` を足す）
+4. **`blocks` を作り直す。** テンプレートの `blocks` は本体のファイル配置なので、派生の
+   ツリーにあるマーカーを走査して並べ直す。複数の層を並べたマーカーのファイルは、並んだ
+   全部の層の `blocks` に入れる。`check-layers.mjs` が見るのは git が追跡しているファイルだけなので、
+   走査も `git grep -lE 'layer:[a-z, ]+:start'` で行う（`grep -r` だとビルドの生成物なども拾う）。
+   `SELF_DOCUMENTING` に載っているファイルは検査の対象外なので、`blocks` には入れない
+   （入れると「マーカーがありません」で落ちる）
+5. **`env` を合わせる。** 派生で足した環境変数のキーを該当する層の `env` に足す。
+   `.env.example` では、core 以外の層のキーをその層のマーカーで囲み、core のキーは
+   どのマーカーにも入れない（逆にすると `check-layers.mjs` が「マーカーの外にあります」/
+   「core.env のキーが層のマーカー内にあります」で落ちる）
+6. **外せない層に `removable: false` を付ける。** テンプレートでは外せる層でも、派生の
+   残る側のコードがその層のファイルを import していると、外した時点で型チェックやビルドが壊れる
+   （例: core 側の画面が firebase 層の `packages/shared/src/stores` を広く使っている）。
+   作業用のコピーで `node scripts/remove-layer.mjs <層>` を流し、`yarn type-check` が通るかで確かめる
+   （`removable: false` を付けたあとは `remove-layer.mjs` が拒否するので、確かめるのは付ける前）
+7. 確かめる
+
+   ```bash
+   node scripts/check-layers.mjs                       # マニフェストと実態が一致する
+   node scripts/add-layer.mjs <外した層> --dry-run     # 外した層を足し直せる
+   ```
+
+持ち込んだあとは、同期のたびに `sync-layers.mjs` が外した層を外し直す（↓）。
 
 ### Template Sync は外した層を復活させない
 

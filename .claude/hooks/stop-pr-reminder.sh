@@ -1,13 +1,13 @@
 #!/usr/bin/env sh
 # Stop フック: push 済みの作業に PR が無いまま終わるのを止める。
 #
-# CLAUDE.md「PR は出す、マージは人が決める」は文章だけで支えられていて、
+# .claude/rules/merge-flow.md の PR を出す段は文章だけで支えられていて、
 # push しただけで終えると、作業が「レビューできない場所」に置かれたまま残る。
 # 手元の未コミットと違って外からは見えないので、気付くのは次のセッションになる。
 #
 # PR の有無は gh を叩かないと分からない。他の Stop フックと違いネットワークに
 # 依存するため、gh が無い / 未認証 / API が失敗したときは何もせず終了する
-# （「無ければ既定値で動く」方針。→ CLAUDE.md「スタック依存の値は config.sh に置く」）。
+# （「無ければ既定値で動く」方針。→ .claude/docs/hooks.md「スタック依存の値は config.sh に置く」）。
 
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -100,5 +100,16 @@ open_prs=$(gh pr list --repo "$repo" --head "$branch" --state open \
 [ -n "$open_prs" ] || pass
 [ "$open_prs" -gt 0 ] 2>/dev/null && pass
 
-echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR がありません。CLAUDE.md「PR は出す、マージは人が決める」に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
+# open な PR が無くても、マージ済みの PR の先端がいまのブランチの先端と同じなら、
+# 出した PR はもうマージ済みで、その後に push したものも無い。QA 修正の
+# fix/* → release/* はこの形で、release/* → 既定ブランチがまだなので上の ahead は
+# 0 にならない（#426）。PR の base は問わない（production へ squash merge した後に
+# ブランチを消していない場合も同じ扱い）。base の祖先かどうかでは見ない: squash merge だと先端は
+# base の祖先にならず、マージ後に base が進んでいても判定がぶれないように
+tip=$(git rev-parse "$remote/$branch" 2>/dev/null) || pass
+merged_heads=$(gh pr list --repo "$repo" --head "$branch" --state merged \
+  --json headRefOid --jq '.[].headRefOid' 2>/dev/null) || pass
+printf '%s\n' "$merged_heads" | grep -qxF "$tip" && pass
+
+echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR も、先端がいまのブランチと同じマージ済みの PR もありません。.claude/rules/merge-flow.md に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
 block
