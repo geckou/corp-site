@@ -66,13 +66,12 @@ Storage と Stripe は使っておらず、`billing` 層は RevenueCat の配線
 どの節を変えるかを明記する。
 
 企画書・仕様書・ロードマップは Notion にあり（→「プロジェクトドキュメント（Notion）」）、リポジトリには
-`planning.md` / `spec.md` / `roadmap.md` を置かない。共通ルールでこれらのファイルを指しているところは、
-Notion の企画書・仕様書・ロードマップと読み替える。
+`planning.md` / `spec.md` / `roadmap.md` を置かない。共通ルール（`.claude/rules/`）やスキル（`.claude/skills/`。
+`/next` など）でこれらのファイルを指しているところは、Notion の企画書・仕様書・ロードマップと読み替える。
 
 ### `.claude/rules/workflow.md`
 
-- 「進め方」の仕様書ファースト: 仕様にない実装依頼を受けたら、実装する**前に**仕様書へ追記して
-  ユーザーの承認を得る
+- 「進め方」の仕様書ファースト: `spec.md` を Notion の仕様書と読み替える（それ以外は共通ルールのとおり）
 - 「機能の完了条件（Definition of Done）」のうち、テスト・仕様書・ロードマップの 3 項目は次のとおり
   - [ ] テスト方針の必須ケース（API 正常系 + 認証エラー）がある（「ルール許可 / 拒否」は外す。ルールのテストは
     親テンプレートのものをそのまま使うため。→ `.claude/docs/questions.md`「Q-004 テンプレート（親）との差分を無くすか」）
@@ -83,7 +82,8 @@ Notion の企画書・仕様書・ロードマップと読み替える。
 
 - 「テスト方針」: ファイルは各ワークスペースの `tests` ディレクトリに `<対象>.test.ts` で作成する
 - 「テスト方針」の Firestore / Storage ルールの行: 親テンプレートのルールとテスト（`tests/` +
-  `scripts/test-rules.sh`）をそのまま使う。デプロイ時に必ず走る
+  `scripts/test-rules.sh`）をそのまま使う。CI のデプロイ（`.github/workflows/deploy.yml`）で必ず走る。
+  手元の `yarn deploy:<環境名>` では走らないので、ルールを変えて手で配るときは先に `yarn test:rules` を実行する
   （→ `.claude/docs/questions.md`「Q-004 テンプレート（親）との差分を無くすか」）
 - 「コーディング規約」の React / Next.js: アイコンは `components/icons/` に置く（`@geckou/ui-react` は使っていない）
 
@@ -96,6 +96,9 @@ Notion の企画書・仕様書・ロードマップと読み替える。
   yarn format / yarn format:check    # Prettier（packages/ をビルドしてから実行する）
   node scripts/check-layers.mjs      # 層マニフェストと実態の一致を検証
   ```
+
+- 「よく使うコマンド」の `yarn check:module-formats` は、このリポジトリの `package.json` に無い。
+  代わりに `node scripts/check-module-formats.mjs` を実行する（先に `yarn build` が要る）
 
 - 「詳細リファレンス」の `planning.md` / `spec.md` / `roadmap.md` の行は、このリポジトリには
   無い（Notion の企画書・仕様書・ロードマップを見る）
