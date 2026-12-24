@@ -22,8 +22,8 @@ fi
 # framework-backed hosting（firebase.json の frameworksBackend）では、SSR 用の関数を
 # firebase-tools が自動生成する。そのとき **hosting.source の .env** が関数の環境変数に
 # なる（firebase-tools 15 の lib/frameworks/index.js）。use-env.sh が
-# apps/web/.env.local を書くだけでは、サーバー専用の変数が SSR 側で undefined になる
-# （middleware の Basic 認証が dev/stg で効かない等）。
+# 全文コピー（apps/web/.env.development.local）を書くだけでは、サーバー専用の変数が SSR 側で undefined になる
+# （proxy の Basic 認証が dev/stg で効かない等）。
 #
 # 秘密はここに入れない。apps/functions/.env と同じ理由で、関数の環境変数は
 # 閲覧者ロールでも Cloud Console / gcloud functions describe から読める。
@@ -34,8 +34,8 @@ WEB_SSR_ENV_KEYS=(
 )
 
 # apps/web/.env には NEXT_PUBLIC_* も入れる。
-# deploy.sh はデプロイ中だけ apps/web/.env.local を退避するため（全文コピーの
-# .env.local が関数へ同梱されると、サーバー秘密まで載る。#329）、そのあいだの
+# deploy.sh はデプロイ中だけ apps/web/.env.* を退避するため（全文コピーが
+# 関数へ同梱されると、サーバー秘密まで載る。#329）、そのあいだの
 # next build は .env から NEXT_PUBLIC_* を読む。プレフィックスで機械的に拾うので、
 # 変数を足しても許可リストの更新は要らない。
 # NEXT_PUBLIC_* はブラウザに露出する前提の値なので、関数の環境変数に載っても増える
@@ -84,8 +84,37 @@ FUNCTIONS_ENV_KEYS=(
   STRIPE_PORTAL_RETURN_URL
   SYNC_SUBSCRIPTION_CLAIMS
   # layer:billing:end
+  # layer:firebase:start
+  FIRESTORE_DATABASE_ID
+  # layer:firebase:end
   SENTRY_DSN
 )
+# layer:functions:end
+
+# 派生プロジェクト固有のキー（scripts/project-env-keys.sh。テンプレートには無いので同期で上書きされない）。
+#
+# このファイルは Template Sync の対象なので、上の許可リストを派生が書き換えると
+# 次の同期で戻る。かといってこのファイルごと .templatesyncignore に入れると、
+# テンプレート側の修正（秘密の混入防止・データベース ID の検査など）が届かなくなる。
+# 派生が足すキーは scripts/project-env-keys.sh に次の形で書く（無ければ何も足さない）:
+#
+#   EXTRA_WEB_SSR_ENV_KEYS=(MY_SSR_KEY)
+#   EXTRA_FUNCTIONS_ENV_KEYS=(LLM_PROVIDER OPENAI_MODEL)
+#
+# 秘密を足してはいけない理由は上の 2 つの許可リストと同じ（関数の環境変数は閲覧者ロールから読める）。
+# scripts/test-env-distribution.sh の [5] がこのファイルのキーも予約語と照合する
+PROJECT_ENV_KEYS_FILE=scripts/project-env-keys.sh
+EXTRA_WEB_SSR_ENV_KEYS=()
+EXTRA_FUNCTIONS_ENV_KEYS=()
+
+if [ -f "${PROJECT_ENV_KEYS_FILE}" ]; then
+  # shellcheck source=/dev/null
+  . "${PROJECT_ENV_KEYS_FILE}"
+fi
+
+WEB_SSR_ENV_KEYS+=(${EXTRA_WEB_SSR_ENV_KEYS[@]+"${EXTRA_WEB_SSR_ENV_KEYS[@]}"})
+# layer:functions:start
+FUNCTIONS_ENV_KEYS+=(${EXTRA_FUNCTIONS_ENV_KEYS[@]+"${EXTRA_FUNCTIONS_ENV_KEYS[@]}"})
 # layer:functions:end
 
 # .env.<環境名> から指定キーの値を取り出す（前後のクォートは除去する）
@@ -97,11 +126,23 @@ read_env_value() {
     return 0
   fi
 
+  # dotenv（Next.js / Functions が読む側）と同じ値にする。引用符で囲んだ値は閉じ引用符まで、
+  # 囲まない値は行末コメント（空白 + #）を落とす。比べる値がずれると、正しい設定でも
+  # 環境の食い違いとして止まる
   local value=${line#*=}
-  value=${value%\"}
-  value=${value#\"}
-  value=${value%\'}
-  value=${value#\'}
+  case $value in
+    (\"*)
+      value=${value#\"}
+      value=${value%%\"*}
+      ;;
+    (\'*)
+      value=${value#\'}
+      value=${value%%\'*}
+      ;;
+    (*)
+      value=$(printf '%s' "${value}" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')
+      ;;
+  esac
   printf '%s' "${value}"
 }
 
@@ -178,11 +219,76 @@ if [ "${ENV}" = "production" ]; then
 fi
 # layer:billing:end
 
-# .env.local にコピー（ルート + apps/web）
-# Next.js は apps/web/ の .env.local を読む
+# layer:firebase:start
+# Firestore のデータベースの取り違えを止める。
+#
+# 環境ごとに名前付きデータベースを持ち、ID は環境名と決めている（production は (default)）。
+# ルールとインデックスは deploy.sh がその ID のデータベースへ配る（scripts/lib/deploy-targets.mjs の
+# firestoreDatabaseFor）。アプリが読む値がこれと食い違うと、staging のアプリが本番のデータを
+# 読み書きするか、ルールの配られていないデータベースを使う
+# （→ .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）
+case "${ENV}" in
+  production) EXPECTED_FIRESTORE_DATABASE="(default)" ;;
+  develop | staging) EXPECTED_FIRESTORE_DATABASE="${ENV}" ;;
+  *) EXPECTED_FIRESTORE_DATABASE="" ;;
+esac
+
+if [ -n "${EXPECTED_FIRESTORE_DATABASE}" ]; then
+  # Web（NEXT_PUBLIC_）と Functions / Mobile は別のキーを読む。片方だけ設定されていると、
+  # staging の Web は staging のデータベース、staging-api は (default)（本番）を使う。
+  # 片方だけ・値が違うは止める。両方とも未設定は、この仕組みを取り込む前の派生のために警告に留める
+  WEB_FIRESTORE_DATABASE=$(read_env_value NEXT_PUBLIC_FIRESTORE_DATABASE_ID)
+  SERVER_FIRESTORE_DATABASE=$(read_env_value FIRESTORE_DATABASE_ID)
+
+  if [ "${WEB_FIRESTORE_DATABASE}" != "${SERVER_FIRESTORE_DATABASE}" ]; then
+    echo "[error] .env.${ENV} の NEXT_PUBLIC_FIRESTORE_DATABASE_ID（${WEB_FIRESTORE_DATABASE:-未設定}）と FIRESTORE_DATABASE_ID（${SERVER_FIRESTORE_DATABASE:-未設定}）が違います"
+    echo "  Web と Functions / Mobile が別のデータベースを使います。両方に同じ値（${EXPECTED_FIRESTORE_DATABASE}）を設定してください"
+    exit 1
+  fi
+
+  if [ -z "${WEB_FIRESTORE_DATABASE}" ] && [ "${ENV}" != "production" ]; then
+    echo "[warn] .env.${ENV} に Firestore のデータベース ID がありません。(default)（本番）のデータを読み書きします"
+    echo "  環境ごとにデータを分けるなら NEXT_PUBLIC_FIRESTORE_DATABASE_ID / FIRESTORE_DATABASE_ID に ${EXPECTED_FIRESTORE_DATABASE} を設定してください"
+  fi
+
+  for firestore_key in NEXT_PUBLIC_FIRESTORE_DATABASE_ID FIRESTORE_DATABASE_ID; do
+    firestore_value=$(read_env_value "${firestore_key}")
+
+    if [ -n "${firestore_value}" ] && [ "${firestore_value}" != "${EXPECTED_FIRESTORE_DATABASE}" ]; then
+      echo "[error] .env.${ENV} の ${firestore_key}=${firestore_value} が ${ENV} のデータベース（${EXPECTED_FIRESTORE_DATABASE}）と違います"
+      echo "  ルールとインデックスは ${EXPECTED_FIRESTORE_DATABASE} に配られます。値を揃えてください"
+      exit 1
+    fi
+  done
+fi
+# layer:firebase:end
+
+# 全文コピー（ルートの .env.local と apps/web/.env.development.local）。
+#
+# apps/web 側を .env.local ではなく .env.development.local にするのは、Firebase の
+# エミュレーターのため（#415）。framework-backed hosting は apps/web/.env.* を SSR 関数の
+# ソースへ丸ごとコピーし、Functions エミュレーターはそのうち .env.local を
+# 関数の環境変数として読む（firebase-tools 15 の lib/functions/env.js）。全文コピーには
+# FIREBASE_ で始まるキー（Mobile 用の設定・FIREBASE_SERVICE_ACCOUNT_KEY）が入っており、
+# 予約プレフィックスの検査に当たって SSR 関数の読み込みごと失敗する。
+# .env.development.local はエミュレーターが読まない名前で、next dev は .env.local と
+# 同じく読むので、ローカル開発の挙動は変わらない。
+# 本番モード（next build / next start）でのローカル確認のため .env.production.local にも置く
+# （FIREBASE_SERVICE_ACCOUNT_KEY が要る /api/session 等）。これもエミュレーターは読まない。
+# どちらもデプロイ中は deploy.sh が apps/web/.env.* ごと退避するので、関数には同梱されない
 cp ".env.${ENV}" .env.local
-cp ".env.${ENV}" apps/web/.env.local
-echo "[done] .env.${ENV} → .env.local, apps/web/.env.local にコピーしました"
+cp ".env.${ENV}" apps/web/.env.development.local
+cp ".env.${ENV}" apps/web/.env.production.local
+
+# 以前の use-env.sh が書いた apps/web/.env.local を消す（全文コピーなので、残すと
+# エミュレーターがそれを読み、同じ失敗が続く）。以前もこのスクリプトが毎回
+# 無条件に上書きしていたファイルなので、消しても失うものは変わらない
+if [ -f apps/web/.env.local ]; then
+  rm -f apps/web/.env.local
+  echo "[done] 以前の apps/web/.env.local を削除しました（apps/web/.env.development.local へ移行）"
+fi
+
+echo "[done] .env.${ENV} → .env.local, apps/web/.env.development.local, apps/web/.env.production.local にコピーしました"
 
 # apps/web/.env を許可リストのキーだけで生成する
 warn_unsupported_public_keys
