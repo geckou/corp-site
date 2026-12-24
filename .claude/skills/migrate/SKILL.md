@@ -113,7 +113,7 @@ Firestore ルール                → firestore.rules
 移植時の変換ルール:
 
 - **import パスの書き換え**: 共有コードは `@geckou/shared` からインポートするように変更
-- **命名規則の統一**: CLAUDE.md の命名規則に合わせる（ケバブケース、パスカルケース等）
+- **命名規則の統一**: `.claude/rules/coding.md` の命名規則に合わせる（ケバブケース、パスカルケース等）
 - **コーディング規約の適用**: シングルクォート、セミコロンなし、`const` 優先、`type` 使用
 - **ページ構成の統一**: `page.tsx` + `loading.tsx` + `error.tsx` の3ファイルセット
 - **`interface` → `type`**: 既存コードの `interface` 宣言を `type` に変換
@@ -147,7 +147,7 @@ yarn test
 ## 移植レポート
 
 ### 解析結果
-- 技術スタック: Next.js 14 → Next.js 15 にアップグレード
+- 技術スタック: Next.js 14 → Next.js 16 にアップグレード
 - ページ数: 12 画面
 - API エンドポイント数: 8 個
 - Firestore コレクション: 5 個

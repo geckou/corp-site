@@ -1,21 +1,21 @@
 # フック（強制ルール）と CI が守る規約
 
-CLAUDE.md に書いただけのルールは読み飛ばされうるため、**繰り返し破られるルールは
+ルールのファイルに書いただけのルールは読み飛ばされうるため、**繰り返し破られるルールは
 Hook 化して機械的に強制する**。実体は `.claude/settings.json` + `.claude/hooks/`。
 
-CLAUDE.md にはフックの一覧だけを置き、各フックが何を見るか・どう直すかはここに書く。
+`.claude/rules/tooling.md` にはフックの一覧だけを置き、各フックが何を見るか・どう直すかはここに書く。
 
 | タイミング | フック | 内容 |
 |---|---|---|
 | SessionStart | `session-start-git-context.sh` | `git fetch origin --prune` を実行し、現在ブランチ・`origin/production` との差分・進行中の `release/*`（アプリ単独のリリース `release/<アプリ>/*` は別に一覧）を文脈に入れる（古い情報のまま作業を始めるのを防ぐ） |
 | SessionStart | `session-start-questions.sh` | 未回答の確認事項（`.claude/docs/questions.md`）を冒頭の文脈に入れる |
-| PreToolUse (Bash) | `pre-git-guard.sh` | ブランチ命名（改名・複製を含む）・分岐元・fetch 鮮度・コミットメッセージ形式・husky の迂回（`--no-verify`（commit / push / merge / rebase）、`-c core.hooksPath`、`git config` での設定・`--unset` / `--remove-section`、`HUSKY=0` と、設定を注入する `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` / `GIT_CONFIG_PARAMETERS` の前置きと別セグメントでの `export`。読み先を変えるだけの `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_CONFIG_NOSYSTEM` は対象外）・alias 定義経由の呼び出し・`production` への直接 push と force push を**実行前にブロック**。`sh -c` / `eval` / バッククォートで包んだ形も中身を展開して検査し、`command` / `exec` / `time` / `nohup` / `sudo` と `{ }` / `if` / `then` / `do` などの予約語の後ろにある git も同じ検査に載せる。git 自身やサブコマンド・refspec が置換・グロブで書かれていて判定できない形は拒否する。**サブコマンドの前に、このフックが知らないグローバルオプションが残る形も拒否する**（素通しすると以降の判定が全て外れる＝ fail-open になるため。必要なオプションは `GIT_OPT_WITH_VALUE` / `GIT_OPT_BOOL` に足す。`--version` / `--help` のようなサブコマンドを取らない情報表示は通す）。短縮フラグは束ねた形（`checkout -qb <名前>`）でもブランチ作成として検出する。コミットの可否は同じコマンド内の `checkout -b` / `switch -c` / `checkout <既存ブランチ>` を反映した「コミット時のブランチ」で判定する。分岐元も同じ見方で、ブランチを作るコマンドより前に `&&` で繋いだ `checkout production` / `switch production`（`-q` などのフラグを挟んでもよい）があれば production から切ったものとして扱う（`;` や改行で区切った形は、切り替えが失敗しても分岐が走るので前提にしない）。**ユーザー承認を求める**もの: `release/*` / `hotfix/*` への push と `--prune`、`xargs` / パイプ / 中身を静的に読めない `eval`・`source` 経由の間接実行、`gh pr merge`（PR のマージ）、ブランチの削除（ローカル / リモート）、作業ブランチとタグへの force push、`feat/*` 同士の取り込み（`merge` / `rebase` / `pull` / `cherry-pick`。自分のブランチを取り込むだけの形は対象外）、アプリ単独のリリース `release/<アプリ>/<バージョン>` の作業ブランチへの取り込み。検査対象は**このリポジトリで git を実行するコマンドだけ**（`gh pr merge` を除く。コマンド中の `cd` / `pushd` / `popd` / `git -C` を解釈し、別リポジトリへの操作と、`gh pr create --body` のような引数に書いたコマンド例は素通しする） |
+| PreToolUse (Bash) | `pre-git-guard.sh` | ブランチ命名（改名・複製を含む）・分岐元・fetch 鮮度・コミットメッセージ形式・husky の迂回（`--no-verify`（commit / push / merge / rebase）、`-c core.hooksPath`、`git config` での設定・`--unset` / `--remove-section`、`HUSKY=0` と、設定を注入する `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` / `GIT_CONFIG_PARAMETERS` の前置きと別セグメントでの `export`。読み先を変えるだけの `GIT_CONFIG_GLOBAL` / `GIT_CONFIG_SYSTEM` / `GIT_CONFIG_NOSYSTEM` は対象外）・alias 定義経由の呼び出し・`production` への直接 push と force push と、Claude が直せる理由のある `gh pr merge`（`--match-head-commit` が無い・最新コミットと違う、CI が実行中・緑でない・必須のチェック（`config.sh` の `HOOK_MERGE_REQUIRED_CHECKS`。既定は `CI`）が成功していない、Copilot のレビューが無い・古いコミット宛て・行への指摘がある・総評が Changes recommended・返信も resolve もしていない自動レビューの指摘がある（outdated でも数える）、`--match-head-commit` が 40 桁の SHA でない、テンプレート本体で `--subject` / `--body` の上書きと squash 以外のマージ方法、`--auto`、`--admin`・`--delete-branch`・知らないフラグ・束ねた短縮フラグ、他のコマンドと繋げた形・複数の PR・前置きの `VAR=値` / `env` / `sudo`・引数に引用しない展開・ブレース展開・グロブのある形（値は英数字と `. _ @ / : = + -` か引用した文字だけを読む）・`GH_REPO` / `GH_HOST` / `GIT_DIR` に触れる形・`gh api` でマージの API を叩く形・xargs や置換越しの形（二重引用の値の中の `$(…)` も含む）・`gh api graphql`（完全な URL を含む）に `--input` / `query=@file` / シェル変数で本文を渡す形・書き込み先のエンドポイントが変数や置換の `gh api`・展開できない sh -c / eval の中の形。gh の alias、gh 以外の HTTP クライアント（curl など）からマージの API を叩く形、中身を静的に読めない eval、文字列をシェルへパイプで流す形（`echo '…' | sh`）、GitHub MCP など Bash 以外のツールでのマージは検出しない。マージ済みかを見る `gh api …/pulls/<番号>/merge` の GET は通す。jq が無い環境ではフック全体が何もしないが、マージらしい語（GraphQL を含む）のあるコマンドだけは承認を求める。引用しない heredoc の本文の置換が行をまたぐなど、読み切れない形も承認を求める）を**実行前にブロック**。`sh -c` / `eval` / バッククォートで包んだ形も中身を展開して検査し、`command` / `exec` / `time` / `nohup` / `sudo` と `{ }` / `if` / `then` / `do` などの予約語の後ろにある git も同じ検査に載せる。git 自身やサブコマンド・refspec が置換・グロブで書かれていて判定できない形は拒否する。**サブコマンドの前に、このフックが知らないグローバルオプションが残る形も拒否する**（素通しすると以降の判定が全て外れる＝ fail-open になるため。必要なオプションは `GIT_OPT_WITH_VALUE` / `GIT_OPT_BOOL` に足す。`--version` / `--help` のようなサブコマンドを取らない情報表示は通す）。短縮フラグは束ねた形（`checkout -qb <名前>`）でもブランチ作成として検出する。コミットの可否は同じコマンド内の `checkout -b` / `switch -c` / `checkout <既存ブランチ>` を反映した「コミット時のブランチ」で判定する。分岐元も同じ見方で、ブランチを作るコマンドより前に `&&` で繋いだ `checkout production` / `switch production`（`-q` などのフラグを挟んでもよい）があれば production から切ったものとして扱う（`;` や改行で区切った形は、切り替えが失敗しても分岐が走るので前提にしない）。**ユーザー承認を求める**もの: `release/*` / `hotfix/*` への push と `--prune`、`xargs` / パイプ / 中身を静的に読めない `eval`・`source` 経由の間接実行、`gh pr merge` のうち、リリースの PR（派生では `release/*` 以外へのマージ、テンプレート本体では `production` 以外へのマージ・破壊的変更（タイトル・コミット・PR 本文）・`packages/*/package.json` の変更）と、人の判断が要る・確かめられない PR のマージ（`CLAUDE_PROJECT_DIR` の remote と同じリポジトリの、`gh` が認証しているアカウントが出した、open で Draft でない PR であること・人のレビューの Changes requested が無い・返信して残した自動レビューの指摘と、人（本人を含む）や作成者の分からないアカウントが始めた未解決のスレッドが無い・Copilot の総評が Needs a closer look でない・コミットと変更ファイルが 100 件未満・スレッドが 100 件以下。PR の状態は `gh pr view` / `gh api` に聞き、`gh` が無い・失敗したとき・GraphQL が使えない環境・フックの環境に `GH_REPO` / `GH_HOST` があるときも承認を求める）、ブランチの削除（ローカル / リモート）、作業ブランチとタグへの force push、`feat/*` 同士の取り込み（`merge` / `rebase` / `pull` / `cherry-pick`。自分のブランチを取り込むだけの形は対象外）、アプリ単独のリリース `release/<アプリ>/<バージョン>` の作業ブランチへの取り込み。検査対象は**このリポジトリで git を実行するコマンドだけ**（`gh pr merge` を除く。コマンド中の `cd` / `pushd` / `popd` / `git -C` を解釈し、別リポジトリへの操作と、`gh pr create --body` のような引数に書いたコマンド例は素通しする） |
 | PostToolUse (Bash) | `post-git-branch-reminder.sh` | ブランチ作成直後、進行中の `release/*` があればマージ要否の確認を促す（アプリ単独のリリース `release/<アプリ>/*` は対象外） |
 | PostToolUse (Edit/Write) | `post-edit-reminder.sh` | `firestore.rules` / `packages/shared` 変更時に検証コマンドをリマインド |
 | Stop | `stop-dod-check.sh` | 未コミットのコード変更があれば DoD（type-check / lint / test）を自動実行し、失敗なら終了をブロック |
 | Stop | `stop-roadmap-reminder.sh` | 作業があるのに `roadmap.md` 未更新ならリマインド |
 | Stop | `stop-questions-reminder.sh` | この作業で確認事項を積んだのに提示していなければ、終了前に一覧を出させる |
-| Stop | `stop-pr-reminder.sh` | 作業ブランチが push 済みで、`origin/production` へ未マージのコミットがあるのに open な PR が無ければ終了をブロック（CLAUDE.md「PR は出す、マージは人が決める」）。PR の有無は `gh` に聞くため、`gh` が無い / 未認証 / API が失敗したときは何もしない。探す先は remote の URL から決めた `owner/repo`（`gh` の既定リポジトリに任せると、比べた remote と別のリポジトリの PR を数えてしまう）。URL から `owner/repo` を作れないときと、ホストが github.com でも `HOOK_PR_GITHUB_HOST` でもないときも何もしない。`production` と `release/*` は対象外（`release/*` への push はデプロイであって、`production` への PR は後から出す） |
+| Stop | `stop-pr-reminder.sh` | 作業ブランチが push 済みで、`origin/production` へ未マージのコミットがあるのに open な PR が無ければ終了をブロック（`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」）。PR の有無は `gh` に聞くため、`gh` が無い / 未認証 / API が失敗したときは何もしない。探す先は remote の URL から決めた `owner/repo`（`gh` の既定リポジトリに任せると、比べた remote と別のリポジトリの PR を数えてしまう）。URL から `owner/repo` を作れないときと、ホストが github.com でも `HOOK_PR_GITHUB_HOST` でもないときも何もしない。`production` と `release/*` は対象外（`release/*` への push はデプロイであって、`production` への PR は後から出す）。open な PR が無くても、**マージ済みの PR の先端（`headRefOid`）がブランチの先端と同じ**なら、PR の base を問わず通す（典型は QA 修正の `fix/*` → `release/*` をマージした後、`release/*` → `production` がまだの状態。base の祖先かどうかでは見ないのは squash merge でも判定できるようにするため。マージ後に追加の push があればブロックする。#426） |
 
 Stop フックは 4 つとも同じ `stop_hook_active` を受け取る。どれかがブロックした後の継続でも
 残りの判定が走るように、**フックごとに「自分がブロックしたか」をセッション単位の印で持ち、
@@ -24,6 +24,19 @@ Stop フックは 4 つとも同じ `stop_hook_active` を受け取る。どれ�
 lint / test が落ちたまま終われてしまう。代わりに、他のフックがブロックした継続のたびに
 DoD がもう一度走る（コードの未コミット変更があるときだけ）。`session_id` を受け取れない
 環境では、どのフックも従来どおり継続中は何もしない。
+
+## PR のマージの関門が守る範囲
+
+`pre-git-guard.sh` のマージの関門は、**Claude が条件を満たさない PR をうっかりマージしない**ための
+ものである。コマンドの文字列からシェルの解釈を真似るので、故意に読みにくく書いた形（ANSI-C の
+引用で区切りをずらす、gh の alias、curl で API を叩くなど）をすべて見抜くことはできない。
+読み切れない形は、マージとして通さずに deny / ask へ倒す（fail-closed）方針で足していく。
+誰がマージできるかの最後の守りは、GitHub 側のブランチ保護・ruleset と、トークンの権限である。
+`.claude/settings.json` は `gh pr merge` を許可している（条件の揃ったマージを確認なしで進めるため）。
+その代わりに受け入れているリスクがある: フックが時間切れや異常終了（exit 2 以外の失敗）で判定を
+返せなかったときは、Claude Code はそのマージを確認なしで実行する（フックの失敗は止める扱いにならない）。
+上の fail-closed は、フックが最後まで動いたときの話である。フックの構文は `scripts/test-hooks.sh` が
+`sh -n` で確かめている。GitHub Actions 上（`GITHUB_ACTIONS=true`）では、フックが検出したマージを止める（jq が無い・検出が失敗したときは承認待ちになり、答える人がいないので進まない）。
 
 ## スタック依存の値は `config.sh` に置く
 
@@ -38,9 +51,10 @@ DoD がもう一度走る（コードの未コミット変更があるときだ�
 | `HOOK_WATCH_PATHS` | 変更時にリマインドするパスと文言 |
 | `HOOK_QUESTIONS_FILE` | 確認事項キューの場所 |
 | `HOOK_ROADMAP_FILE` | ロードマップ（機能ステータス表）の場所 |
-| `HOOK_PR_REMOTE` | PR の有無を見るときのリモート名 |
-| `HOOK_PR_BASE_BRANCH` | PR のマージ先（既定ブランチ） |
+| `HOOK_PR_REMOTE` | PR の有無を見るとき・マージの関門がこのリポジトリの PR かを確かめるときのリモート名 |
+| `HOOK_PR_BASE_BRANCH` | PR のマージ先（既定ブランチ）。マージの関門は、派生プロジェクトでこのブランチへのマージをリリースとして扱う |
 | `HOOK_PR_GITHUB_HOST` | GitHub Enterprise のホスト名（未設定なら github.com のみ対象） |
+| `HOOK_MERGE_REQUIRED_CHECKS` | マージの関門が成功を必ず確かめるチェック（ワークフロー名かチェック名、空白区切り。既定は `CI`。空なら見ない）。CI のワークフロー名を変えた・CI を使わない派生プロジェクトは、`config.sh` にこの行を足して直す（`config.sh` はテンプレート更新で届かないため） |
 
 `config.sh` は `.templatesyncignore` に登録してあり、テンプレート更新で上書きされない。
 逆にテンプレート側で設定項目が増えても自動では流れてこないため、**フック本体は
@@ -128,8 +142,8 @@ macOS の手元でだけ壊れる。
 
 判断は `scripts/lib/hosting-targets.mjs` に切り出してあり、`bash scripts/test-deploy-targets.sh`
 （`yarn test:deploy-targets`）が検証する。同じテストが `scripts/lib/deploy-targets.mjs`
-（`.firebaserc` の構成から既定のデプロイ対象を導く部分。1 プロジェクトに環境を相乗りさせる
-構成で、環境で分けられないターゲットを既定から外す）も見る。ターゲットの選び方は `deploy.sh` 本体から
+（環境ごとにデプロイ対象を導く部分。`functions` を環境の関数へ展開し、環境で分けられない
+ルールを production 以外の既定から外す）も見る。ターゲットの選び方は `deploy.sh` 本体から
 切り出してあり、**判断だけを単体で検証できる。** 同じテストの後半は、`firebase` を
 引数ごと記録するスタブに差し替えて `deploy.sh` 本体を一時ツリーで回し、`--only` の扱い・
 `--force` の付け方・中断時の停止を見る（これらは切り出した `.mjs` には出てこない）。
@@ -150,7 +164,9 @@ macOS の手元でだけ壊れる。
 - どのキーがどのファイルへ行くか（許可リストのキーが載り、無いキーの行は書かれない）
 - 生成ファイルにフィクスチャの秘密が載らないこと
 - 環境を切り替えると前の値が消え、新しい値が入ること
-- **デプロイ中に `apps/web/.env.local` が退避され、終了後に戻ること**
+- **全文コピーが `apps/web/.env.development.local` / `.env.production.local` に行き、`apps/web/.env.local` を作らないこと**
+  （Firebase エミュレーターが SSR 関数の環境変数として読み、`FIREBASE_*` で失敗するため。#415）
+- **デプロイ中（事前チェックのビルドを含む）に `apps/web/.env.*` が退避され、終了後に戻ること**
   （`firebase` をスタブに差し替えて `deploy.sh` を実際に流し、`firebase deploy` が
   呼ばれた時点のファイルの状態を記録して検証する）
 - **許可リストのキーが Cloud Functions の予約語に当たらないこと**
