@@ -36,22 +36,18 @@ export const GradientBackground = forwardRef<
     },
   }))
 
-  const calcOpacity = useCallback(
-    (index: number): number => {
-      const gradientRangePercent = 100 / (backgroundGradients.length - 1)
-      const minRange = gradientRangePercent * index
-      const maxRange = gradientRangePercent * (index + 1)
-      const current = lastScrollPercentage.current
+  const calcOpacity = useCallback((index: number): number => {
+    const gradientRangePercent = 100 / (backgroundGradients.length - 1)
+    const minRange = gradientRangePercent * index
+    const maxRange = gradientRangePercent * (index + 1)
+    const current = lastScrollPercentage.current
 
-      if (current >= minRange && current < maxRange) {
-        const step = (current - minRange) / gradientRangePercent
-        return 1 - step
-      } else if (maxRange <= current) return 0
-      else return 1
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    },
-    [scrollPercentage]
-  )
+    if (current >= minRange && current < maxRange) {
+      const step = (current - minRange) / gradientRangePercent
+      return 1 - step
+    } else if (maxRange <= current) return 0
+    else return 1
+  }, [])
 
   const conversionGradientColor = (
     gradients: { color: string; gradientChangePoint: string }[]
