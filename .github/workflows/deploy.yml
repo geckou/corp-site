@@ -148,7 +148,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       # layer:firebase:end
 
       # ルールテストとデプロイの両方で使う。
