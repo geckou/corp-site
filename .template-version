@@ -3,4 +3,4 @@
 #
 # 「テンプレートと同一」という意味ではない。.templatesyncignore で除外した
 # ファイル、派生で外した層、コンフリクト解決で落とした差分は反映されない。
-synced_commit: 28d7756
+synced_commit: dd546b9
